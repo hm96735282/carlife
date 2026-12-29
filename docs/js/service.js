@@ -1,10 +1,12 @@
 // 整備・洗車・購入・車検の記録。画面や保存に依存しない
 // check（12か月か24か月か分からない点検）と unsorted（どの種類にも当てはまらない支出）は、家計簿から取り込んだ記録だけが持つ
-export const TYPES = { wash: '洗車', oil: 'オイル交換', tire: 'タイヤ交換', parts: '消耗品交換', goods: '物品購入', inspect: '車検', check12: '12か月点検', check24: '24か月点検', check: '点検', insure: '保険', other: 'その他', unsorted: '未分類' };
+export const TYPES = { wash: '洗車', oil: 'オイル交換', tire: 'タイヤ交換', parts: '消耗品交換', goods: '物品購入', inspect: '車検', check12: '12か月点検', check24: '24か月点検', check: '点検', insure: '保険', park: '駐車場', toll: '高速料金', other: 'その他', unsorted: '未分類' };
 // 点検と車検は、大きな種類としては1つにまとめる
 export const INSPECTS = ['inspect', 'check12', 'check24', 'check'];
 export const groupOf = (type) => (INSPECTS.includes(type) ? 'inspect' : type);
 export const GROUPS = { ...Object.fromEntries(Object.entries(TYPES).filter(([k]) => groupOf(k) === k)), inspect: '点検・車検' };
+// 走った距離と結び付かないので、総走行距離を持たない種類
+export const noOdo = (type) => ['insure', 'park', 'toll'].includes(type);
 const hasUntil = (type) => ['inspect', 'insure'].includes(type);
 // 金額の内訳。分からないものは null とし、0円と区別する
 export const COSTS = { insurance: '自賠責保険料', tax: '重量税', stamp: '印紙代', parts: '部品代', labor: '工賃' };
@@ -53,7 +55,7 @@ export function parseService(f, services, fills, today) {
       date: f.date,
       by: canSelf(f.type) ? f.by : 'shop',
       title: f.title.trim(),
-      odo: odo === null || f.type === 'insure' ? null : Math.round(odo * 10) / 10,
+      odo: odo === null || noOdo(f.type) ? null : Math.round(odo * 10) / 10,
       // 合計が空でも、内訳があればその合計にする
       yen: yen(f.yen) ?? (known(f, keys).length ? sum(f, keys) : null),
       ...Object.fromEntries(Object.keys(COSTS).map((k) => [k, keys.includes(k) ? yen(f[k]) : null])),
