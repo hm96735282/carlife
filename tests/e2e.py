@@ -117,26 +117,13 @@ with sync_playwright() as p:
             if busy: y.click("[data-new]"); y.fill("#f-km", "150"); until(lambda: y.evaluate("caches.keys()") == ["carlife-test1" + SW.split("CACHE = PREFIX + '")[1].split("'")[0]]); y.wait_for_timeout(500); eq((has(), y.input_value("#f-km")), (0, "150"), "入力中は切り替えない"); y.click("[data-close]")
             until(has); y.wait_for_selector("[data-edit]"); eq(y.locator("[data-edit]").count(), 1, "更新後の記録")
     finally: (root / "docs/sw.js").write_text(SW); PAGE["add"] = ""; z.close()
-    # CSV（Shift_JIS・新しい順）を確かめてから取り込む。読み直しても増えず、取り消せる
-    z, y = page(b, viewport={"width": 390, "height": 844}); y.goto(U + "#settings"); y.wait_for_selector("#csv", state="attached")
-    head = "日付,オドメーター(km),走行距離(km),給油量(L),給油金額(円),単価(円/L),燃費(km/L)\r\n"
-    def csv(t, enc="cp932"): go(y, "settings"); y.set_input_files("#csv", {"name": "a.csv", "mimeType": "text/csv", "buffer": (head + t).encode(enc)}); y.wait_for_timeout(150)
-    body = '2026/6/10,"8,700",300,6.5,1105,170,46.2\r\n2026/5/20,8400,200,abc,700,170,50\r\n2026/5/1,8200,200,8,1360,170,50\r\n2026/4/20,8000,200,4,680,170,\r\n2026/4/1,7800,,7,1190,170,\r\n'
-    csv(body); y.select_option("#f-vehicleId", "v-bike"); t = y.inner_text("#sheet"); assert "4件を「バイク」" in t and "読めない行が1件" in t and "abc" in t, t; y.screenshot(path=out / "sp-csv.png")
-    y.click('[data-show="all"]'); eq(y.locator(".crow").count(), 5, "行数"); y.locator(".crow").nth(1).locator('[data-pick$=":full"]').click(); assert "50.0 km/L" in y.locator(".crow").nth(1).inner_text(); y.locator(".crow").nth(1).locator('[data-pick$=":full"]').click()
-    y.click("[data-ok]"); y.wait_for_timeout(200); eq(y.locator("[data-edit]").count(), 4, "CSVの取り込み"); assert "バイク" in y.inner_text(".top"); assert "33.3 km/L" in y.inner_text("#main"); y.click("#toast button"); y.wait_for_timeout(150); eq(y.locator("[data-edit]").count(), 0, "取り込みの取り消し")
-    csv(body, "utf-8-sig"); y.click("[data-ok]"); y.wait_for_timeout(200); csv(body); assert "0件を" in y.inner_text("#sheet") and y.is_disabled("[data-ok]"), "読み直し"; y.click("[data-close]")
-    csv("2026/7/1,9000,300,6,,,50\r\n"); y.click("[data-ok]"); y.wait_for_timeout(200); assert "金額なし" in y.inner_text("#main"); y.locator("[data-edit]").first.click(); y.fill("#f-memo", "x"); y.click("[data-ok]"); y.wait_for_selector("#sheet", state="hidden"); go(y, "analysis"); assert "NaN" not in y.inner_text("#main"); z.close()
-    # 家計簿のファイルから店名を入れる。確かなものだけ選んでおき、家計簿の内容は保存しない
-    z, y = page(b, viewport={"width": 390, "height": 844}); y.goto(U + "#settings"); y.wait_for_selector("#csv", state="attached")
-    csv("2026/5/1,8000,,6,1000,,\r\n2026/5/9,8300,300,6,1100,,50\r\n2026/5/20,8600,300,6,1200,,50\r\n"); y.click("[data-ok]"); y.wait_for_selector("#sheet", state="hidden")
+    # 前にCSVや家計簿から取り込んだ記録（金額なし・店名あり）も、そのまま読めて直せる
     import json
-    tx = lambda i, d, n, pl, **k: {"id": f"t{i}", "kind": "tx", "updatedAt": 1, "data": {"type": "payment", "date": d, "amount": n, "place": pl, "tags": ["k08-7"], "memo": "秘密のメモ", **k}}
-    bk = json.dumps({"app": "kakeibo", "version": 15, "records": [{"id": "k08-7", "kind": "tag", "updatedAt": 1, "data": {"name": "ガソリン", "parent": None}}, tx(1, "2026-05-01", 1000, "みほん石油 <駅前>"), tx(2, "2026-05-11", 1100, "国道のスタンド"), tx(3, "2026-05-20", 777, "秘密の店", tags=[])]})
-    go(y, "settings"); y.set_input_files("#book", {"name": "k.json", "mimeType": "application/json", "buffer": bk.encode()}); y.wait_for_timeout(150); t = y.inner_text("#sheet")
-    assert "1件の給油記録" in t and "2日あと" in t and "見つからない記録が1件" in t and "秘密" not in t, t; y.locator(".shop").first.select_option("国道のスタンド"); assert "2件の給油記録" in y.inner_text("#sheet"); y.screenshot(path=out / "sp-shops.png")
-    y.click("[data-ok]"); y.wait_for_timeout(200); go(y, "history"); t = y.inner_text("#main"); assert "みほん石油 <駅前>" in t and "国道のスタンド" in t and "店名なし" in t, t; y.click("#toast button"); y.wait_for_timeout(150); eq(y.inner_text("#main").count("店名なし"), 3, "店名の取り消し")
-    assert "秘密" not in y.evaluate("import('./js/store.js').then(S=>S.makePack().text)"), "家計簿の内容を保存しない"; z.close()
+    z, y = page(b, viewport={"width": 390, "height": 844}); y.goto(U); y.wait_for_selector(".empty"); old = out / "old.json"
+    fl = lambda d, o, n, pl: {"id": f"csv-v-car-{d}-{o}", "kind": "fill", "updatedAt": 5, "deleted": False, "data": {"vehicleId": "v-car", "date": d, "odo": o, "litres": 6, "yen": n, "full": True, "missed": False, "place": pl, "memo": ""}}
+    old.write_text(json.dumps({"app": "carlife", "version": 2, "createdAt": 1, "records": [{"id": "v-car", "kind": "vehicle", "updatedAt": 2, "deleted": False, "data": {"name": "車", "type": "car", "order": 1}}, fl("2026-05-01", 8000, 1000, "みほん石油 <駅前>"), fl("2026-05-09", 8300, 0, "国道のスタンド")]}))
+    load(y, old); t = y.inner_text("#main"); assert "CSV" not in t and "家計簿" not in t, t; y.click("[data-ok]"); y.wait_for_timeout(150); go(y, "history"); t = y.inner_text("#main"); assert "みほん石油 <駅前>" in t and "国道のスタンド" in t and "金額なし" in t and "50.0 km/L" in t, t
+    y.locator("[data-edit]").first.click(); y.fill("#f-place", "手入力の店"); y.click("[data-ok]"); y.wait_for_selector("#sheet", state="hidden"); assert "手入力の店" in y.inner_text("#main"); go(y, "analysis"); assert "NaN" not in y.inner_text("#main"); z.close()
     # 整備と車検。内訳あり・合計だけ・金額なしで記録し、給油の集計は変えない
     z, y = page(b, viewport={"width": 390, "height": 844}); y.goto(U); y.wait_for_selector(".empty"); add(y, day(30), 1000, 10, 1700); add(y, day(10), 1200, 10, 1700)
     sv = lambda t: (y.click("[data-new]"), y.locator('[data-rec="service"][aria-pressed="false"]').count() and y.click('[data-rec="service"]'), y.click(f'#sheet [data-type="{t}"]'))
