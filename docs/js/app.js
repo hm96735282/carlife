@@ -2,6 +2,7 @@
 import { levyFor, plan, readBook, suggest, toData } from './book.js';
 import { chart, periods } from './charts.js';
 import { before, byYear, digits, distances, economy, monthly, parseForm, summary, twinOf } from './fuel.js';
+import { packRegroup, readRegroup, regroup } from './regroup.js';
 import { DOCS, PARTS, dueOf, era, eraOfYear, fieldsOf, maxOf, parsePaper, unitOf } from './paper.js';
 import { COSTS, EXTRAS, GROUPS, INSPECTS, LAPS, LEGAL, LEVIES, PAGES, SIDES, TYPES, canSelf, canShare, costKeys, daysTo, expiry, groupOf, guessOdo, noFilterInfo, noOdo, pageList, parseItems, parseService, reshape, rest, sideOf, sinceLast, sinceNow, sortServices, splitLegal, total, totals } from './service.js';
 import * as S from './store.js';
@@ -403,7 +404,8 @@ const views = {
     return `<h1>設定</h1>${notices()}<div class="half"><section class="card"><h2>乗り物</h2><p class="sub">押すと、名前や種類を変えられます。</p>${S.vehicles().map((v) => `<button class="row" data-vedit="${esc(v.id)}"><span class="mid"><span class="t">${esc(v.name)}</span><span class="s">${TYPE[v.type]}・${counts(v.id)}</span></span><span class="link" style="margin:0;min-height:0">変更</span></button>`).join('')}<button class="btn" data-vnew style="margin-top:8px">乗り物を追加</button></section>
     <div><section class="card"><h2>ファイルに書き出す</h2><p class="sub gap">記録はこの端末の中だけにあります。すべての記録を1つのファイルにして、もう一方の端末への受け渡しと、消えたときの控えに使います。${S.paperCount() ? '車検証などの氏名や住所も、このファイルに入ります。' : ''}<br>${savedAt ? `最後の書き出し: ${when(savedAt)}${n ? '（そのあとに変更あり）' : ''}` : 'まだ書き出していません。'}</p><div class="btns"><button class="btn pri" data-export>書き出す</button>${!phone && navigator.canShare?.({ files: [new File(['{}'], 'a.json', { type: 'application/json' })] }) ? '<button class="btn" data-share>AirDropなどで送る</button>' : ''}</div>${phone ? '<p class="sub" style="margin-top:10px">「iCloud Drive」に保存すると、記録がiCloudに送られます。端末内だけに置くときは「このiPhone内」を選んでください。</p>' : ''}</section>
     <section class="card"><h2>ファイルを読み込む</h2><p class="sub gap">今の記録に統合します。同じ記録を両方で直したときは、後から直した方が残ります。同じファイルを何度読み込んでも、二重にはなりません。</p><label class="btn" tabindex="0">ファイルを選ぶ<input type="file" id="file" accept=".json,application/json" hidden></label></section>
-    <section class="card"><h2>家計簿から取り込む</h2><p class="sub gap">家計簿アプリで書き出したファイル（.json）から、「車・バイク」の支出を取り込みます。洗車、オイル交換、物品購入、点検・車検、保険、駐車場、高速料金などに分けた案を、確かめてから取り込みます。前に取り込んだ支出は、二重になりません。</p><label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="book" accept=".json,application/json" hidden></label></section></div></div>`;
+    <section class="card"><h2>家計簿から取り込む</h2><p class="sub gap">家計簿アプリで書き出したファイル（.json）から、「車・バイク」の支出を取り込みます。洗車、オイル交換、物品購入、点検・車検、保険、駐車場、高速料金などに分けた案を、確かめてから取り込みます。前に取り込んだ支出は、二重になりません。</p><label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="book" accept=".json,application/json" hidden></label></section>
+    <section class="card"><h2>家計簿の分類を更新する</h2><p class="sub gap">家計簿アプリの「車・バイク」の分類を、このアプリの分け方にそろえます。自賠責保険料は「保険」、重量税などは「税金」に入ります。変わる内容を確かめてから、家計簿アプリで読み込む更新用のファイルを作ります。このアプリの記録は変わりません。</p><label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="regroup" accept=".json,application/json" hidden></label></section></div></div>`;
   },
 };
 const paint = () => {
@@ -491,6 +493,7 @@ const typeOptions = (now, unsorted = true) => {
   const opt = (k) => `<option value="${k}" ${k === now ? 'selected' : ''}>${k === 'check' ? '点検（どちらか不明）' : TYPES[k]}</option>`;
   return Object.keys(GROUPS).filter((k) => unsorted || k !== 'unsorted').map((k) => (k === 'inspect' ? `<optgroup label="${GROUPS[k]}">${INSPECTS.filter((x) => x !== 'check' || now === x).map(opt).join('')}</optgroup>` : opt(k))).join('');
 };
+const regroupPlan = (f) => regroup(f.book, S.allServices(), S.vehicles(), f.pick);
 const bookPlan = (f) => plan(f.book, S.vehicles(), S.allServices(), S.booked(), f.pick, f.cut);
 // 確認画面の見出し。重なりそうなものを先に、未分類は家計簿のカテゴリごとに分けて最後に出す
 function sections(p) {
@@ -620,11 +623,24 @@ const sheets = {
         }</details>`;
       }).join('')}</div>`;
   },
+  // 家計簿の分類の更新。変わるカテゴリと支出を見せて、更新用のファイルを作る
+  regroup(f) {
+    const p = regroupPlan(f),
+      cat = (from, to) => `${esc(from)}<span class="sub">→ ${esc(to)}</span>`,
+      n = p.groups.reduce((t, g) => t + g.n, 0) + p.rows.filter((r) => r.use).length,
+      why = { app: 'このアプリでの種類に合わせます', item: '品目から判断しました', maybe: '品目に保険や税金の言葉があります。ほかの費用を含まなければ選んでください' };
+    return `<div class="sh"><button data-close>やめる</button><h2>家計簿の分類の更新</h2><button data-ok ${p.records.length ? '' : 'disabled'}>書き出す</button></div><div class="body">
+      <div class="pre"><b class="num">${n}件</b>の支出の分類が変わります。<br><span class="sub">金額・日付・お店・メモと、「車・バイク」以外の記録は変わりません。</span></div>
+      ${p.groups.length ? `<h3>カテゴリごと移すもの</h3>${p.groups.map((g) => `<p class="cat"><span>${cat(g.from, g.to)}</span><span class="num">${g.n ? `${g.n}件・${n0(g.yen)}円` : '記録なし'}</span></p>`).join('')}` : ''}
+      ${p.rows.length ? `<h3>1件ずつ移すもの</h3>${p.rows.map((r) => `<div class="crow"><label><input type="checkbox" data-re="${esc(r.id)}" ${r.use ? 'checked' : ''}><span class="mid"><b class="num">${slash(r.date)}</b> ${esc(r.title || '品目なし')}<span class="sub">${esc(r.from)} → ${esc(r.to)}</span><span class="sub">${why[r.by]}</span></span><b class="num">${n0(r.yen)}円</b></label></div>`).join('')}` : ''}
+      ${p.stay.length ? `<h3>変えないもの</h3>${p.stay.map((s) => (s.why === 'one' ? `<p class="cat"><span>${slash(s.date)}の車検${s.yen === null ? '' : `（${n0(s.yen)}円）`}<span class="sub">家計簿では1件にまとまっているため、分けていません。内訳: ${s.parts.map(([l, y]) => `${l} ${n0(y)}円`).join('、')}</span></span></p>` : `<p class="cat"><span>${esc(s.name)}<span class="sub">中に小カテゴリがあるため、移していません</span></span></p>`)).join('')}` : ''}
+      <h3>このあとの手順</h3><ol class="steps"><li>選んだ家計簿のファイルは、更新前の控えとして残しておいてください。</li><li>右上の「書き出す」で、更新用のファイルを作ります。</li><li>家計簿アプリの「保存と受け渡し」→「ファイルを読み込む」で、そのファイルを選びます。「iPhoneで作られたファイル」と出ますが、そのまま読み込んでください。</li><li>読み込んだあと、家計簿アプリで保存し、もう一方の端末にも渡してください。</li></ol><p class="sub">ファイルを作るまでに家計簿のカテゴリや車の支出を直していたら、家計簿からもう一度書き出して、選び直してください。</p></div>`;
+  },
   confirm: (f) => shell(esc(f.title), `<p style="padding:10px 0">${esc(f.text)}</p>`, esc(f.yes || '')),
 };
 const drawSheet = () => {
   const top = sheetEl.querySelector('.body')?.scrollTop || 0;
-  sheetEl.className = ['fill', 'service', 'book', 'paper'].includes(form.kind) ? 'k-' + form.kind : 'small';
+  sheetEl.className = ['fill', 'service', 'book', 'paper', 'regroup'].includes(form.kind) ? `k-${form.kind === 'regroup' ? 'book' : form.kind}` : 'small';
   sheetEl.innerHTML = sheets[form.kind](form);
   sheetEl.querySelector('.body').scrollTop = top;
 };
@@ -632,7 +648,7 @@ function open(f) {
   form = f;
   drawSheet();
   if (!sheetEl.open) sheetEl.showModal();
-  if (!touch && !['cars', 'service', 'book'].includes(f.kind)) $(f.kind === 'vehicle' ? '#f-name' : '#f-km')?.focus();
+  if (!touch && !['cars', 'service', 'book', 'regroup'].includes(f.kind)) $(f.kind === 'vehicle' ? '#f-name' : '#f-km')?.focus();
 }
 // 車検証は項目が多いので、保存せずに閉じても、続きから入れ直せるようにする
 function leave() {
@@ -690,6 +706,12 @@ async function submit() {
       close();
       draw();
       toastUndo(more.list.length ? `${more.list.length + 1}件を保存しました` : mates.length ? `保存しました。まとめて入れた${mates.length}件もそろえました` : '保存しました', undo);
+    } else if (f.kind === 'regroup') {
+      const { records } = regroupPlan(f);
+      if (!records.length) return;
+      if (!(await giveFile(new File([packRegroup(f.book, records)], `家計簿の更新用-${today()}-${clock()}.json`, { type: 'application/json' }), phone))) return;
+      close();
+      toast('更新用のファイルを書き出しました。家計簿アプリで読み込んでください');
     } else if (f.kind === 'retype') {
       if (!f.to) return fail('種類を選んでください');
       const items = sameCat(f.cat).map(({ id, ...data }) => ({ id, kind: 'service', data: { ...data, type: f.to, ...(canShare(f.to) && { vehicleId: '' }), ...(f.to === 'cartax' && { levy: levyFor(data) }) } }));
@@ -741,27 +763,33 @@ async function submit() {
 }
 
 // ---------- 書き出しと読み込み ----------
-async function send(share) {
-  // 共有の画面はボタンを押した直後しか開けないので、ここで待ち時間を作らない
-  const pack = S.makePack(),
-    d = new Date(),
-    file = new File([pack.text], `カーライフ記録-${phone ? 'スマホ' : 'PC'}-${today()}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json`, { type: 'application/json' });
+const clock = () => new Date().toTimeString().slice(0, 5).replace(':', '');
+// ファイルを渡す。共有の画面を閉じただけなら false
+async function giveFile(file, share) {
   if (share && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
     } catch (e) {
-      if (e.name === 'AbortError') return;
+      if (e.name === 'AbortError') return false;
       throw new Error('共有の画面を開けませんでした');
     }
-    // PCから送っただけでは、PCに控えのファイルは残らない
-    if (!phone) return toast('送りました。もう一方の端末で読み込んでください');
-  } else {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(file);
-    a.download = file.name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    return 'shared';
   }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return 'saved';
+}
+async function send(share) {
+  // 共有の画面はボタンを押した直後しか開けないので、ここで待ち時間を作らない
+  const pack = S.makePack(),
+    file = new File([pack.text], `カーライフ記録-${phone ? 'スマホ' : 'PC'}-${today()}-${clock()}.json`, { type: 'application/json' });
+  const how = await giveFile(file, share);
+  if (!how) return;
+  // PCから送っただけでは、PCに控えのファイルは残らない
+  if (how === 'shared' && !phone) return toast('送りました。もう一方の端末で読み込んでください');
   await S.markSaved(pack);
   draw();
   toast('書き出しました');
@@ -820,6 +848,12 @@ async function receive(file) {
   });
 }
 
+async function receiveRegroup(file) {
+  const f = { kind: 'regroup', book: readRegroup(await file.text()), pick: {} },
+    p = regroupPlan(f);
+  if (p.records.length || p.rows.length || p.stay.length) return open(f);
+  open({ kind: 'confirm', title: '変えるものはありません', text: p.cars ? `「車・バイク」の支出${p.cars}件の分類は、すでにこのアプリの分け方にそろっています。` : 'このファイルには、「車・バイク」の支出がありません。' });
+}
 async function receiveBook(file) {
   const book = readBook(await file.text()),
     f = { kind: 'book', book, pick: {}, cut: new Set(), open: new Set(['twin']) },
@@ -1029,7 +1063,7 @@ document.addEventListener('change', (e) => {
     draw();
     return $('[data-year]').focus();
   }
-  const fn = { file: receive, book: receiveBook }[e.target.id];
+  const fn = { file: receive, book: receiveBook, regroup: receiveRegroup }[e.target.id];
   if (!fn) return;
   const [file] = e.target.files;
   e.target.value = '';
@@ -1037,6 +1071,11 @@ document.addEventListener('change', (e) => {
 });
 sheetEl.addEventListener('input', (e) => {
   const k = e.target.dataset.f;
+  if (e.target.dataset.re) {
+    form.pick[e.target.dataset.re] = e.target.checked;
+    drawSheet();
+    return $(`[data-re="${CSS.escape(e.target.dataset.re)}"]`).focus({ preventScroll: true });
+  }
   if (form?.kind === 'book') rechoose(e.target);
   if (e.target.dataset.item) {
     const [i, key] = e.target.dataset.item.split(':'),

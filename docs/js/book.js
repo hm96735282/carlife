@@ -2,15 +2,15 @@
 // 取り出すのは「車・バイク」の支出の日付・金額・店・品目・メモ・カテゴリだけで、ほかの支出は読み飛ばす
 import { INSPECTS, canShare, costKeys, IN_INSPECT, levyIn } from './service.js';
 
+export const norm = (s) => s.normalize('NFKC');
 const okDay = (s) => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 const str = (v) => (typeof v === 'string' ? v.trim() : ''),
-  norm = (s) => s.normalize('NFKC'),
   uniq = (a) => [...new Set(a)].filter(Boolean);
 const TOP = /バイク|^(自動|愛)?車/,
   FUEL = /ガソリン|給油|軽油|燃料/;
 
 // カテゴリと集計タグ。今の形（1つずつのタグ）と、以前の形（大カテゴリの中に入れ子）の両方を読む
-function readTags(live) {
+export function readTags(live) {
   const tags = new Map();
   for (const { id, kind, data: d } of live) {
     if (kind === 'tag') tags.set(id, { name: str(d.name), up: d.parent, into: Array.isArray(d.into) ? d.into : null, group: !!d.group, marks: d.marks || [] });
@@ -23,11 +23,15 @@ function readTags(live) {
     }
   }
   // 大カテゴリから順の並び。まとめたり消したりしたタグは、代わりのタグか、親に読み替える
+  // left は、まとめたり消したりしたタグに付いていた集計タグ。前からの記録には、まとめたあとも付いている
   const path = (id) => {
     const out = [];
+    out.left = [];
     for (let n = 0, t = tags.get(id); t && n < 20; n++) {
-      if (t.into) id = t.into.map((x) => [x, path0(x)]).sort((a, b) => b[1] - a[1])[0]?.[0] ?? t.up;
-      else {
+      if (t.into) {
+        out.left.push(...t.marks);
+        id = t.into.map((x) => [x, path0(x)]).sort((a, b) => b[1] - a[1])[0]?.[0] ?? t.up;
+      } else {
         out.unshift({ id, ...t });
         id = t.up;
       }
@@ -40,10 +44,20 @@ function readTags(live) {
     for (let t = tags.get(id); t && n < 9; t = tags.get(t.up)) n++;
     return n;
   };
-  return { tags, path };
+  // 支出の分類（大カテゴリからの並び）。いちばん下のタグだけで決まる
+  const idsOf = (d) => [...(Array.isArray(d.tags) ? d.tags : []), d.categoryId, d.genreId, d.subId, ...(d.own || [])].filter((x) => tags.has(x)),
+    catOf = (d) => idsOf(d).filter((x) => !tags.get(x).group).map(path).sort((a, b) => b.length - a.length)[0],
+    // 支出に付いている集計タグのID。カテゴリから付いた分も合わせ、この支出だけ外した分（off）は除く
+    marksOf = (d) => {
+      const off = new Set(d.off || []),
+        cat = catOf(d) || Object.assign([], { left: [] });
+      return uniq([...cat.flatMap((c) => c.marks), ...cat.left, ...idsOf(d).filter((x) => tags.get(x).group)].filter((x) => !off.has(x)).flatMap((x) => path(x).filter((t) => !off.has(t.id)).map((t) => t.id)));
+    };
+  const isCar = (cat) => cat[0].id === 'k08' || TOP.test(cat[0].name);
+  return { tags, path, catOf, marksOf, isCar };
 }
 
-export function readBook(text) {
+export function parseBook(text) {
   let j = null;
   try {
     j = JSON.parse(text);
@@ -52,17 +66,19 @@ export function readBook(text) {
   }
   if (j?.app === 'carlife') throw new Error('これはカーライフのファイルです。「ファイルを読み込む」で選んでください');
   if (j?.app !== 'kakeibo' || !Array.isArray(j.records)) throw new Error('家計簿アプリで書き出したファイルではありません');
-  const live = j.records.filter((r) => r && typeof r.id === 'string' && !r.deleted && r.data && typeof r.data === 'object'),
-    { tags, path } = readTags(live),
+  return j;
+}
+export function readBook(text) {
+  const j = parseBook(text),
+    live = j.records.filter((r) => r && typeof r.id === 'string' && !r.deleted && r.data && typeof r.data === 'object'),
+    { tags, catOf, marksOf, isCar } = readTags(live),
     list = [];
   let fuel = 0,
     bad = 0;
   for (const { id, kind, data: d } of live) {
     if (kind !== 'tx' || (d.type && d.type !== 'payment')) continue;
-    const ids = [...(Array.isArray(d.tags) ? d.tags : []), d.categoryId, d.genreId, d.subId, ...(d.own || [])].filter((x) => tags.has(x)),
-      // いちばん下のタグだけで分類が決まる
-      cat = ids.filter((x) => !tags.get(x).group).map(path).sort((a, b) => b.length - a.length)[0];
-    if (!cat?.length || !(cat[0].id === 'k08' || TOP.test(cat[0].name))) continue;
+    const cat = catOf(d);
+    if (!cat?.length || !isCar(cat)) continue;
     const names = cat.slice(1).map((c) => c.name);
     if (names.some((n) => FUEL.test(n))) {
       fuel++;
@@ -72,9 +88,7 @@ export function readBook(text) {
       bad++;
       continue;
     }
-    // 集計タグ。カテゴリから付いた分も合わせ、この支出だけ外した分（off）は除く
-    const off = new Set(d.off || []),
-      marks = uniq([...cat.flatMap((c) => c.marks), ...ids.filter((x) => tags.get(x).group)].filter((x) => !off.has(x)).flatMap((x) => path(x).filter((t) => !off.has(t.id)).map((t) => t.name)));
+    const marks = uniq(marksOf(d).map((x) => tags.get(x).name));
     list.push({ id, date: d.date, yen: d.amount, place: str(d.place).slice(0, 200), item: str(d.item).slice(0, 200), memo: str(d.memo).slice(0, 2000), names, marks });
   }
   return { list, fuel, bad };
@@ -100,7 +114,7 @@ function checkOf(s) {
 const road = (s) => (/免許|教習|講習/.test(s) ? 'license' : /駐車|駐輪/.test(s) ? 'park' : /高速(料金|代|道路)|有料道路|通行料|ETC/i.test(s) ? 'toll' : null);
 const hit = (s) => (/車検/.test(s) ? 'inspect' : checkOf(s) || RULES.find(([, re]) => re.test(s))?.[0]);
 // 車やバイクそのものの代金。用品や部品の購入は入れない
-const BODY = /車両本体|本体(代|価格|購入)|^本体$|車[両体](代|価格|購入)|^(自動車|車|バイク)(の)?(購入(代金?|費用?)?|代金?)$/;
+export const BODY = /車両本体|本体(代|価格|購入)|^本体$|車[両体](代|価格|購入)|^(自動車|車|バイク)(の)?(購入(代金?|費用?)?|代金?)$/;
 const COST = [
   ['tax', /重量税/],
   ['insurance', /自賠責/],
