@@ -48,6 +48,8 @@ export function unpackRecords(s) {
   } catch {
     // 下の確認で知らせる
   }
+  if (j?.app === 'kakeibo') throw new Error('これは家計簿アプリのファイルです。カーライフで書き出したファイルを選んでください');
+  if (!j && /^\uFEFF?日付,区分,/.test(s)) throw new Error('これは家計簿に渡すファイルです。家計簿アプリの「CSVで入れる」で選んでください');
   if (j?.app !== 'carlife' || !Array.isArray(j.records)) throw new Error('このアプリで書き出したファイルではありません');
   if (!(j.version <= VERSION)) throw new Error('新しい版で作られたファイルです。アプリを更新してから読み込んでください');
   const ok = (r) =>
