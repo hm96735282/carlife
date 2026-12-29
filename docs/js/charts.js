@@ -2,7 +2,7 @@
 const n0 = (v) => Math.round(v).toLocaleString('ja-JP');
 const step = (v) => { const p = 10 ** Math.floor(Math.log10(v)); return [1, 2, 5, 10].map((x) => x * p).find((x) => x >= v); };
 export function chart(el, data, { type, unit, avg, digits = 1 }) {
-  const W = el.clientWidth, H = el.clientHeight, L = 46, R = type === 'col' ? 8 : 42, T = 22, B = 24;
+  const W = el.clientWidth, H = el.clientHeight, L = 46, R = type === 'col' ? 8 : 50, T = 22, B = 24;
   if (!data.length) { el.innerHTML = `<text x="${W / 2}" y="${H / 2}" class="tick" text-anchor="middle">この期間には表示できる記録がありません</text>`; return; }
   const v = data.map((d) => d.v), hi = Math.max(...v), lo = type === 'col' ? 0 : Math.min(...v), s = step(Math.max((hi - lo) / 3, digits ? 0.5 : 1)), a = Math.floor(lo / s) * s, b = Math.max(Math.ceil(hi / s) * s, a + s);
   const y = (x) => T + (1 - (x - a) / (b - a)) * (H - T - B), bw = (W - L - R) / data.length;

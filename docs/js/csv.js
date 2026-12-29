@@ -132,7 +132,7 @@ export function readCsv(text, today) {
     if (!r.litres) r.error = '給油量がありません';
     if (!r.yen && r.unit && r.litres) r.yen = Math.round(r.unit * r.litres);
     if (!r.yen) r.notes.push('金額がないため、給油代の集計には入りません');
-    else if (r.unit && Math.abs(r.yen / r.litres - r.unit) > r.unit * 0.05) r.notes.push(`単価が、金額÷給油量（${r1(r.yen / r.litres)}円/L）と違います。金額を優先します`);
+    else if (r.unit && Math.abs(r.yen / r.litres - r.unit) > r.unit * 0.05) r.notes.push(`単価が、金額÷給油量（${(r.yen / r.litres).toFixed(1)}円/L）と違います。金額を優先します`);
   });
   // オドメーターがない行は、となりの行と走行距離から求める
   const own = rows.map((r) => !!r.odo),
@@ -190,7 +190,7 @@ export function plan(rows, existing, vehicleId, pick = {}) {
     }
     if (like) {
       o.state = 'maybe';
-      o.notes.push(`似た記録がすでにあります（${like.date.replaceAll('-', '/')}・${like.odo.toLocaleString('ja-JP')} km・${like.litres} L）`);
+      o.notes.push(`似た記録がすでにあります（${like.date.replaceAll('-', '/')}・${Math.round(like.odo).toLocaleString('ja-JP')} km・${like.litres.toFixed(2)} L）`);
     }
     o.use = p.use ?? !like;
     o.full = p.full ?? r.guess;
@@ -212,7 +212,7 @@ export function plan(rows, existing, vehicleId, pick = {}) {
     const e = by.get(o.id);
     o.kmL = e.kmL;
     if (e.wrong) o.notes.push('総走行距離が、前の記録と同じか小さくなっています');
-    else if (o.kmL && o.eco && Math.abs(o.kmL - o.eco) > Math.max(0.1, o.eco * 0.01)) o.notes.push(`CSVの燃費は${o.eco} km/Lですが、計算では${r1(o.kmL)} km/Lになります`);
+    else if (o.kmL && o.eco && Math.abs(o.kmL - o.eco) > Math.max(0.1, o.eco * 0.01)) o.notes.push(`CSVの燃費は${o.eco.toFixed(1)} km/Lですが、計算では${o.kmL.toFixed(1)} km/Lになります`);
   }
   // 取り込む記録のすぐあとに今の記録が続くとき、間が空いていると、その回の燃費が大きくなりすぎる
   const list = used.map((o) => o.kmL).filter(Boolean).sort((a, b) => a - b),

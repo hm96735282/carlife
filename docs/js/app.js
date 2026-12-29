@@ -13,7 +13,9 @@ const $ = (s) => document.querySelector(s),
 // 文字は必ずエスケープしてから画面に入れる
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const n0 = (v) => Math.round(v).toLocaleString('ja-JP'),
-  nk = (v) => v.toLocaleString('ja-JP', { maximumFractionDigits: 1 }),
+  // 給油量は小数第2位、単価は検算のため小数第1位まで、いつも同じ桁数で出す。保存している値は丸めない
+  n2 = (v) => v.toLocaleString('ja-JP', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+  unit = (r) => (r.yen / r.litres).toFixed(1),
   n1 = (v) => (v == null ? '–' : v.toFixed(1));
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`,
   today = () => iso(new Date()),
@@ -86,7 +88,7 @@ const header = (page) => {
 const eco = (ok) => ok.map((r) => ({ v: r.kmL, l: md(r.date), t: slash(r.date) }));
 function row(r, all) {
   const why = r.wrong ? '距離を確認' : r.missed ? '記録漏れあり' : !r.full ? '次の満タンに合算' : '計算の起点';
-  return `<button class="row" data-edit="${esc(r.id)}"><span class="mid"><span class="t">${md(r.date)}　${esc(r.place || '店名なし')}</span><span class="s num">${nk(r.litres)} L・${r.yen ? `${n0(r.yen)}円（${n0(r.yen / r.litres)}円/L）` : '金額なし'}</span>${twinOf(all, r) ? '<span class="s warn-t">同じ内容の記録があります</span>' : ''}</span><span class="amt num">${r.kmL ? `${n1(r.kmL)} km/L` : '–'}<small${r.wrong ? ' class="warn-t"' : ''}>${r.kmL ? `${nk(r.span)} km` : why}</small></span></button>`;
+  return `<button class="row" data-edit="${esc(r.id)}"><span class="mid"><span class="t">${md(r.date)}　${esc(r.place || '店名なし')}</span><span class="s num">${n2(r.litres)} L・${r.yen ? `${n0(r.yen)}円（${unit(r)}円/L）` : '金額なし'}</span>${twinOf(all, r) ? '<span class="s warn-t">同じ内容の記録があります</span>' : ''}</span><span class="amt num">${r.kmL ? `${n1(r.kmL)} km/L` : '–'}<small${r.wrong ? ' class="warn-t"' : ''}>${r.kmL ? `${n0(r.span)} km` : why}</small></span></button>`;
 }
 const empty = () => `<section class="card empty"><p>${esc(S.vehicle().name)}の給油記録はまだありません。</p><button class="btn pri" data-new style="margin-top:14px">最初の給油を入力</button></section>`;
 function notices() {
@@ -109,7 +111,7 @@ const views = {
       diff = last && y.ok.length > 1 ? Math.round((last.kmL - y.avg) * 10) / 10 : null;
     charts.push(['#c1', eco(y.ok), { unit: 'km/L', avg: y.avg }]);
     const cmp = diff === null ? '' : diff === 0 ? '1年平均と同じです' : `1年平均より${Math.abs(diff).toFixed(1)} km/L${diff > 0 ? '良い' : '低い'}値です`;
-    return `${top}<div class="two"><section class="card hero"><h2>直近の燃費</h2><p class="big num">${n1(last?.kmL)}<small>km/L</small></p><p class="sub">${last ? `${md(last.date)}の給油。${cmp}` : '満タンの給油を2回記録すると表示されます'}</p><div class="tiles num"><div><span class="sub">今月の給油代</span><b>${n0(m.yen)}円</b></div><div><span class="sub">今月の給油量</span><b>${n1(m.litres)} L</b></div></div></section>
+    return `${top}<div class="two"><section class="card hero"><h2>直近の燃費</h2><p class="big num">${n1(last?.kmL)}<small>km/L</small></p><p class="sub">${last ? `${md(last.date)}の給油。${cmp}` : '満タンの給油を2回記録すると表示されます'}</p><div class="tiles num"><div><span class="sub">今月の給油代</span><b>${n0(m.yen)}円</b></div><div><span class="sub">今月の給油量</span><b>${n2(m.litres)} L</b></div></div></section>
     <section class="card"><header><h2>燃費の推移（1年）</h2><span class="sub">点線は平均</span></header><svg class="chart" id="c1" role="img" aria-label="燃費の推移"></svg></section></div>
     <section class="card"><header><h2>最近の給油</h2><button class="link" data-go="history">すべて見る</button></header>${all.slice(-3).reverse().map((r) => row(r, list)).join('')}</section>`;
   },
@@ -141,7 +143,7 @@ const views = {
     }
     charts.push(
       ['#c1', eco(s.ok), { unit: 'km/L', avg: s.avg }],
-      ['#c2', s.rows.filter((r) => r.yen).map((r) => ({ v: r.yen / r.litres, l: md(r.date), t: slash(r.date) })), { unit: '円/L', digits: 0 }],
+      ['#c2', s.rows.filter((r) => r.yen).map((r) => ({ v: r.yen / r.litres, l: md(r.date), t: slash(r.date) })), { unit: '円/L' }],
       ['#c3', [...mon].map(([k, v]) => ({ v, l: `${+k.slice(5)}月`, t: ym(k) })), { type: 'col', unit: '円', digits: 0 }],
     );
     const tile = (l, v) => `<div><span class="sub">${l}</span><b>${v}</b></div>`,
@@ -183,7 +185,7 @@ function draw() {
 const shell = (title, body, ok = '保存') => `<div class="sh"><button data-close>閉じる</button><h2>${title}</h2>${ok ? `<button data-ok>${ok}</button>` : '<span></span>'}</div><div class="body">${body}</div>`;
 const lastPlace = (id) => economy(S.fills(id)).at(-1)?.place || '';
 const newFill = (vehicleId = S.vehicle().id) => ({ kind: 'fill', id: null, vehicleId, date: today(), mode: 'odo', km: '', litres: '', unit: '', yen: '', full: true, missed: false, place: lastPlace(vehicleId), memo: '', used: [], auto: null });
-const editFill = (f) => ({ ...f, kind: 'fill', mode: 'odo', km: String(f.odo), litres: String(f.litres), yen: f.yen ? String(f.yen) : '', unit: f.yen ? String(Math.round((f.yen / f.litres) * 10) / 10) : '', used: f.yen ? ['litres', 'yen'] : ['litres'], auto: f.yen ? 'unit' : null, free: !f.yen });
+const editFill = (f) => ({ ...f, kind: 'fill', mode: 'odo', km: String(f.odo), litres: f.litres.toFixed(2), yen: f.yen ? String(f.yen) : '', unit: f.yen ? unit(f) : '', used: f.yen ? ['litres', 'yen'] : ['litres'], auto: f.yen ? 'unit' : null, free: !f.yen });
 const parsed = () => parseForm(form, S.fills(form.vehicleId), today());
 function preview() {
   const { data, err, ok } = parsed(),
@@ -195,7 +197,7 @@ function preview() {
     twin = twinOf(list, me) ? '<br><span class="warn-t">同じ日・同じ金額・同じ量の記録が、すでにあります</span>' : '';
   return (
     (e.kmL
-      ? `<span class="sub">今回の燃費</span><br><b class="num">${n1(e.kmL)} km/L</b> <span class="sub num">${nk(e.span)} km走行</span>`
+      ? `<span class="sub">今回の燃費</span><br><b class="num">${n1(e.kmL)} km/L</b> <span class="sub num">${n0(e.span)} km走行</span>`
       : `<span class="sub">${data.missed ? '記録漏れがあるため、今回の燃費は計算しません' : data.full ? '次の満タン給油から燃費が出ます' : '次に満タンにしたとき、今回の分も合わせて計算します'}</span>`) + twin
   );
 }
@@ -209,7 +211,7 @@ const sheets = {
     return shell(
       f.id ? '給油を直す' : '給油を入力',
       `${S.vehicles().length > 1 ? `<label class="f" style="border:0"><span>乗り物</span><select id="f-vehicleId" data-f="vehicleId">${S.vehicles().map((v) => `<option value="${esc(v.id)}" ${v.id === f.vehicleId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : ''}${segs('', '距離の入れ方', 'mode', f.mode, [['odo', '総走行距離'], ['trip', '前回からの距離']])}
-      ${num('km', f.mode === 'odo' ? '総走行距離' : '前回から', 'km', f.mode === 'odo' && p ? `前回 ${nk(p.odo)}` : '')}${num('litres', '給油量', 'L')}${num('unit', '単価', '円/L')}${num('yen', '金額', '円')}
+      ${num('km', f.mode === 'odo' ? '総走行距離' : '前回から', 'km', f.mode === 'odo' && p ? `前回 ${n0(p.odo)}` : '')}${num('litres', '給油量', 'L')}${num('unit', '単価', '円/L')}${num('yen', '金額', '円')}
       <div class="pre" id="pre" aria-live="polite">${preview()}</div>
       ${chk('full', '満タンにした')}${chk('missed', '前回との間に、記録していない給油がある')}
       <label class="f"><span>日付</span><input type="date" id="f-date" data-f="date" value="${esc(f.date)}" max="${today()}"></label>
@@ -231,7 +233,7 @@ const sheets = {
       list = f.all ? p.rows : p.check,
       n = p.used.length,
       chip = (o, k, l, on) => `<button class="chip" data-pick="${o.line}:${k}" aria-pressed="${!!on}">${l}</button>`,
-      one = (o) => `<div class="crow${o.data ? '' : ' off'}"><div class="mid"><b class="num">${o.date ? slash(o.date) : `${o.line}行目`}</b> <span class="num">${o.error ? '' : `${nk(o.odo)} km・${nk(o.litres)} L${o.yen ? `・${n0(o.yen)}円` : ''}`}</span>${o.kmL ? `<b class="num r">${n1(o.kmL)} km/L</b>` : ''}</div>
+      one = (o) => `<div class="crow${o.data ? '' : ' off'}"><div class="mid"><b class="num">${o.date ? slash(o.date) : `${o.line}行目`}</b> <span class="num">${o.error ? '' : `${n0(o.odo)} km・${n2(o.litres)} L${o.yen ? `・${n0(o.yen)}円` : ''}`}</span>${o.kmL ? `<b class="num r">${n1(o.kmL)} km/L</b>` : ''}</div>
         ${o.error ? `<p class="err">${o.line}行目: ${esc(o.error)}</p>` : ''}${o.notes.map((x) => `<p class="sub">${esc(x)}</p>`).join('')}${o.state === 'have' ? '<p class="sub">取り込み済みか、同じ記録があります</p>' : ''}
         ${['new', 'maybe'].includes(o.state) ? `<div class="chips">${chip(o, 'use', '取り込む', o.use)}${o.use ? chip(o, 'full', '満タン', o.full) + chip(o, 'missed', '直前に記録漏れ', o.missed) : ''}</div>` : ''}</div>`;
     return `<div class="sh"><button data-close>やめる</button><h2>CSVの確認</h2><button data-ok ${n ? '' : 'disabled'}>取り込む</button></div><div class="body">
@@ -246,7 +248,7 @@ const sheets = {
       hit = f.list.filter((x) => x.options.length),
       ask = hit.filter((x) => !x.sure),
       sure = hit.filter((x) => x.sure),
-      one = (x) => `<div class="crow"><div><b class="num">${slash(x.fill.date)}</b> <span class="num">${esc(x.fill.car)}・${nk(x.fill.litres)} L${x.fill.yen ? `・${n0(x.fill.yen)}円` : '・金額なし'}</span></div>
+      one = (x) => `<div class="crow"><div><b class="num">${slash(x.fill.date)}</b> <span class="num">${esc(x.fill.car)}・${n2(x.fill.litres)} L${x.fill.yen ? `・${n0(x.fill.yen)}円` : '・金額なし'}</span></div>
         <select class="shop" data-shop="${esc(x.fill.id)}" aria-label="${slash(x.fill.date)}の店名"><option value="">入れない</option>${x.options.map((o) => `<option value="${esc(o.place)}" ${o.place === x.pick ? 'selected' : ''}>${esc(o.place)}${o.notes.length ? `（${esc(o.notes.join('、'))}）` : ''}</option>`).join('')}</select>${x.sure ? '' : x.options.map((o) => `<p class="sub">${esc(o.place)}: ${esc(o.notes.join('、') || '日付と金額が同じ')}</p>`).join('')}</div>`,
       part = (t, l) => (l.length ? `<h2 style="margin-top:20px">${t} <span class="num">${l.length}件</span></h2>${l.map(one).join('')}` : '');
     return `<div class="sh"><button data-close>やめる</button><h2>店名の確認</h2><button data-ok ${n ? '' : 'disabled'}>入れる</button></div><div class="body"><div class="pre"><b class="num" id="shop-n">${n}件</b>の給油記録に店名を入れます。${f.list.length > hit.length ? `<br><span class="sub">合う支出が見つからない記録が${f.list.length - hit.length}件あります。</span>` : ''}</div>

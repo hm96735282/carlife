@@ -22,7 +22,7 @@ test('燃費が空欄なら満タンでない給油。最初の行は満タン�
   assert.deepEqual(p.used.map((o) => o.full), [true, false, true]); assert.equal(p.used[2].kmL, 20); assert.equal(plan(rows, [], 'v', { [rows[1].line]: { full: true } }).used[1].kmL, 20);
   assert.deepEqual(plan(read('2026/1/1,10000,,30,,,\n2026/1/10,10200,200,10,,,'), [], 'v').used.map((o) => o.full), [true, true], '燃費の列がすべて空欄');
 });
-test('燃費の違いを知らせ、丸めの差は知らせない', () => { assert.match(plan(read(base.replace('168,20.0', '168,18.0')), [], 'v').check[0].notes[0], /18 km\/L/); assert.equal(plan(read('2026/1/1,10000,,30,,,\n2026/1/9,10500,500,30.1,5000,,16.6'), [], 'v').check.filter((o) => /燃費は/.test(o.notes.join())).length, 0); });
+test('燃費の違いを知らせ、丸めの差は知らせない', () => { assert.match(plan(read(base.replace('168,20.0', '168,18.0')), [], 'v').check[0].notes[0], /18\.0 km\/L/); assert.equal(plan(read('2026/1/1,10000,,30,,,\n2026/1/9,10500,500,30.1,5000,,16.6'), [], 'v').check.filter((o) => /燃費は/.test(o.notes.join())).length, 0); });
 test('読み直しても二重にならない。直した記録も上書きしない', () => {
   const have = plan(read(base), [], 'v').used.map((o) => ({ ...o.data, id: o.id })), p = plan(read(base), have, 'v'); assert.deepEqual([p.used.length, p.have], [0, 3]);
   have[1] = { ...have[1], odo: 10480 }; assert.equal(plan(read(base), have, 'v').used.length, 0);

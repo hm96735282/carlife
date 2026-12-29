@@ -57,7 +57,7 @@ with sync_playwright() as p:
     # バイクは別に集計される
     car(g, 'v-bike'); g.wait_for_selector(".empty")
     add(g, day(40), 5000, 10, 1700); add(g, day(20), 5200, 4, 700, False); add(g, day(10), 5500, 6, 1000)
-    eq(g.inner_text(".big"), "50.0km/L", "少量給油の合算")
+    eq(g.inner_text(".big"), "50.0km/L", "少量給油の合算"); t = g.inner_text("#main"); assert "6.00 L・1,000円（166.7円/L）" in t and "500 km" in t and "10.00 L" in t, t
     g.reload(); g.wait_for_selector(".big"); eq(g.inner_text(".big"), "50.0km/L", "再読み込み後")
     # 矢印で前後の乗り物へ。入力画面で選び直した乗り物に保存される
     g.click('[data-step="1"]'); g.wait_for_timeout(80); assert "愛車" in g.inner_text(".top"); g.click('[data-step="-1"]'); g.wait_for_timeout(80); assert "通勤バイク" in g.inner_text(".top")

@@ -64,7 +64,7 @@ export function third(f, k) {
     c = +f.yen,
     v = t === 'yen' ? a * b : t === 'unit' ? c / a : c / b,
     p = 10 ** round[t];
-  f[t] = v > 0 && Number.isFinite(v) ? String(Math.round(v * p) / p) : '';
+  f[t] = v > 0 && Number.isFinite(v) ? (Math.round(v * p) / p).toFixed(round[t]) : '';
   f.auto = t;
 }
 
@@ -76,7 +76,7 @@ export function before(list, f) {
   return s.filter((x) => x.id !== f.id && x.date <= f.date).at(-1);
 }
 const md = (s) => `${+s.slice(5, 7)}/${+s.slice(8)}`,
-  km = (v) => v.toLocaleString('ja-JP');
+  km = (v) => Math.round(v).toLocaleString('ja-JP');
 // 入力画面の内容（文字）を記録の形にし、おかしな所があれば err に書く
 export function parseForm(f, list, today) {
   const others = sortFills(list.filter((x) => x.id !== f.id)),

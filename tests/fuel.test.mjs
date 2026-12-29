@@ -15,8 +15,8 @@ test('平均は距離の合計÷量の合計', () => { const s = summary(economy
 test('記録がなくても壊れない', () => assert.equal(summary(economy([])).avg, null));
 const form = (o) => ({ id: null, vehicleId: 'v', date: '2026-02-01', mode: 'odo', km: '', litres: '', unit: '', yen: '', full: true, missed: false, place: '', memo: '', used: [], auto: null, ...o });
 const type = (o, k, v) => { o[k] = v; third(o, k); };
-test('2つ入れると残りが出る', () => { const a = form(); type(a, 'litres', '30'); type(a, 'unit', '165'); assert.equal(a.yen, '4950'); const b = form(); type(b, 'unit', '160'); type(b, 'yen', '4800'); assert.equal(b.litres, '30'); type(b, 'yen', '3200'); assert.equal(b.litres, '20'); });
-test('自分で入れた給油量は変えない', () => { const a = form(); type(a, 'litres', '30'); type(a, 'unit', '165'); type(a, 'yen', '4800'); assert.deepEqual([a.litres, a.unit], ['30', '160']); });
+test('2つ入れると残りが出る', () => { const a = form(); type(a, 'litres', '30'); type(a, 'unit', '165'); assert.equal(a.yen, '4950'); const b = form(); type(b, 'unit', '160'); type(b, 'yen', '4800'); assert.equal(b.litres, '30.00'); type(b, 'yen', '3200'); assert.equal(b.litres, '20.00'); });
+test('自分で入れた給油量は変えない', () => { const a = form(); type(a, 'litres', '30'); type(a, 'unit', '165'); type(a, 'yen', '4800'); assert.deepEqual([a.litres, a.unit], ['30', '160.0']); });
 const list = [f('2026-01-01', 1000, 30), f('2026-01-20', 1500, 30), f('2026-03-01', 2000, 30)];
 test('距離の前後を確かめる', () => {
   const p = (o) => parseForm(form({ litres: '30', yen: '5000', ...o }), list, '2026-12-31');
