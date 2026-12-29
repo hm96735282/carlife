@@ -745,7 +745,7 @@ async function send(share) {
   // 共有の画面はボタンを押した直後しか開けないので、ここで待ち時間を作らない
   const pack = S.makePack(),
     d = new Date(),
-    file = new File([pack.text], `給油記録-${phone ? 'スマホ' : 'PC'}-${today()}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json`, { type: 'application/json' });
+    file = new File([pack.text], `カーライフ記録-${phone ? 'スマホ' : 'PC'}-${today()}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json`, { type: 'application/json' });
   if (share && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({ files: [file] });
