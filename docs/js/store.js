@@ -113,7 +113,7 @@ export async function init(fn) {
 const all = (kind) => [...recs.values()].filter((r) => r.kind === kind && !r.deleted).map((r) => ({ ...r.data, id: r.id }));
 // 消した乗り物でも、別の端末で付けた記録が統合で入ってきたら、見えなくならないように一覧へ戻す
 export const vehicles = () => {
-  const used = new Set([...all('fill'), ...all('service')].map((f) => f.vehicleId));
+  const used = new Set([...all('fill'), ...all('service'), ...all('paper')].map((f) => f.vehicleId));
   return [...recs.values()].filter((r) => r.kind === 'vehicle' && (!r.deleted || used.has(r.id))).map((r) => ({ ...r.data, id: r.id })).sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
 };
 export const vehicle = () => vehicles().find((v) => v.id === meta.vehicle) || vehicles()[0];
@@ -129,6 +129,9 @@ export const booked = () => {
   for (const r of recs.values()) if (r.kind === 'service') for (const id of r.data.src || []) m.set(id, !r.deleted || !!m.get(id));
   return m;
 };
+// 車検証などの情報。1台に1つ
+export const paper = (vehicleId) => all('paper').find((x) => x.vehicleId === vehicleId);
+export const paperCount = () => all('paper').length;
 export const count = () => all('fill').length;
 export const serviceCount = () => all('service').length;
 export const dirty = () => [...recs.values()].filter((r) => r.dirty).length;
@@ -144,7 +147,12 @@ export const put = (items) => inOrder(async () => {
   );
   return () => put(old.map(({ id, kind, data, deleted }) => ({ id, kind, data, deleted })));
 });
-export const remove = (ids) => put(ids.map((id) => ({ ...recs.get(id), deleted: true })));
+// 車検証の情報は、氏名や住所を端末や書き出しファイルに残さないよう、中身も消す。取り消すときは put が元の内容を戻す
+export const remove = (ids) =>
+  put(ids.map((id) => {
+    const r = recs.get(id);
+    return { ...r, ...(r.kind === 'paper' && { data: { vehicleId: r.data.vehicleId, doc: r.data.doc } }), deleted: true };
+  }));
 
 export function makePack() {
   const rows = [...recs.values()];
@@ -163,6 +171,7 @@ export function readPack(s) {
     rows: newer(p.records, recs),
     fills: p.records.filter((r) => r.kind === 'fill' && !r.deleted).length,
     services: p.records.filter((r) => r.kind === 'service' && !r.deleted).length,
+    papers: p.records.filter((r) => r.kind === 'paper' && !r.deleted).length,
     gone: goneRecords(p.records, recs).map(({ id, kind, data }) => ({ id, kind, data })),
   };
 }
