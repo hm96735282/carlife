@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { before, byYear, distances, economy, parseForm, summary, twinOf } from '../docs/js/fuel.js';
+import { before, byYear, distances, economy, monthly, parseForm, summary, twinOf } from '../docs/js/fuel.js';
 import { goneRecords, newer, packRecords, unpackRecords } from '../docs/js/pack.js';
 let n = 0;
 const f = (date, odo, litres, full = true, missed = false) => ({ id: `f${n++}`, date, odo, litres, yen: litres * 100, full, missed });
@@ -39,4 +39,14 @@ test('走行距離を日数で月に割り振る', () => {
   const e = distances(l, '2026-02-01'); assert.equal(Math.round(e.total), 710); assert.deepEqual([e.months[0].month, e.months[0].part, e.days], ['2026-02', false, 60]); assert.deepEqual(distances(l, '2026-05-01').months, []);
 });
 test('オドメーターの書き間違いで距離を二重に数えない', () => assert.equal(Math.round(distances([f('2026-01-01', 500, 1), f('2026-01-05', 400, 1), f('2026-01-09', 900, 1)]).total), 400));
-test('年ごとの走行距離', () => { const y = byYear(distances([f('2024-12-31', 0, 1), f('2026-01-01', 3660, 1)]).months); assert.deepEqual(y.map((x) => [x.year, Math.round(x.km), x.part]), [['2024', 10, true], ['2025', 3650, false], ['2026', 0, true]]); assert.deepEqual(distances([]).months, []); });
+test('年ごとの走行距離', () => { const y = byYear(monthly([f('2024-12-31', 0, 1), f('2026-01-01', 3660, 1)])); assert.deepEqual(y.map((x) => [x.year, Math.round(x.km), x.part]), [['2024', 10, true], ['2025', 3650, false], ['2026', 0, true]]); assert.deepEqual(distances([]).months, []); });
+test('月ごとの燃費は、距離と量を日数で割り振って求める', () => {
+  const m = monthly([f('2026-01-22', 0, 30), f('2026-02-11', 400, 20), f('2026-02-21', 500, 10), f('2026-03-05', 900, 20, true, true)]);
+  assert.deepEqual(m.map((x) => [Math.round(x.span), Math.round(x.used), x.cover]), [[200, 10, 10], [300, 20, 20], [0, 0, 0]]);
+  assert.equal(m[1].span / m[1].used, 15); const y = byYear(m)[0]; assert.equal(Math.round(y.span / y.used * 100), 1667);
+  assert.deepEqual(monthly([]), []);
+});
+test('ガソリン代は給油した月に数え、金額のない給油を数える', () => {
+  const m = monthly([f('2026-01-31', 0, 30), { ...f('2026-02-01', 400, 20), yen: 0 }, f('2026-02-21', 500, 10)]);
+  assert.deepEqual(m.map((x) => [x.yen, x.noYen, x.fills]), [[3000, 0, 1], [1000, 1, 2]]);
+});

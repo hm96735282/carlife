@@ -1,7 +1,7 @@
 // 画面と操作。計算は fuel.js、保存は store.js、書き出しの形は pack.js
 import { plan, readBook, toData } from './book.js';
 import { chart } from './charts.js';
-import { before, byYear, digits, distances, economy, parseForm, summary, twinOf } from './fuel.js';
+import { before, byYear, digits, distances, economy, monthly, parseForm, summary, twinOf } from './fuel.js';
 import { COSTS, GROUPS, INSPECTS, LEGAL, TYPES, canSelf, costKeys, daysTo, expiry, groupOf, parseService, reshape, rest, sortServices, total } from './service.js';
 import * as S from './store.js';
 
@@ -40,6 +40,7 @@ const icon = (k) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path
 
 let form = null, // 開いている入力画面 { kind: 'fill' | 'service' | 'vehicle' | 'book' | 'confirm', ... }
   range = '1y',
+  metric = 'km', // 分析で比べるもの。METRICS のどれか
   hist = 'fill', // 履歴に出すもの。給油（fill）と整備・車検（service）
   only = '', // 整備・車検の履歴を、1つの種類に絞る
   drawnOn = today(),
@@ -79,6 +80,48 @@ async function run(fn) {
 }
 
 // ---------- 画面 ----------
+// 分析で比べるもの。of は集計（月か年）から { v: 値（なければ null）, part: 一部だけか, mark: 金額のない給油を含むか } を作る
+const METRICS = {
+  km: {
+    name: '走行距離', unit: 'km', fmt: (v) => n0(v), deep: '長い距離', part: '記録がその期間の一部だけのものです。',
+    note: '給油と給油の間の距離を日数で割り振った推定です。記録漏れの区間も含みます。',
+    // 月の初日の給油で終わると、その月は0 kmになるので出さない
+    of: (m) => ({ v: m.km || !m.part ? m.km : null, part: m.part }),
+  },
+  eco: {
+    name: '燃費', unit: 'km/L', fmt: (v) => n1(v), deep: '良い燃費', part: '燃費を計算できた日が、その期間の一部だけのものです。',
+    note: '満タンから満タンまでの距離と給油量を日数で割り振り、距離の合計÷給油量の合計で求めた推定です。',
+    of: (m) => ({ v: m.used ? m.span / m.used : null, part: m.cover < m.days || m.part }),
+  },
+  yen: {
+    name: 'ガソリン代', unit: '円', fmt: (v) => n0(v), deep: '高い金額', part: '記録がその期間の一部だけのものです。',
+    note: '給油した日の月に数えています。',
+    of: (m) => ({ v: m.fills && m.noYen === m.fills ? null : m.yen, part: m.part, mark: m.noYen > 0 }),
+  },
+};
+const shown = (M, b) => `${b.v === null ? '–' : M.fmt(b.v)}${b.mark ? '※' : ''}`;
+// 横棒。old（前の年の同じ月）があれば、下に灰色の棒を並べる
+const barList = (M, list) => {
+  if (!list.some((b) => b.v !== null || b.mark)) return '<p class="empty">この期間には表示できる記録がありません</p>';
+  const hi = Math.max(...list.flatMap((b) => [b.v || 0, b.old?.v || 0])) || 1,
+    bar = (b, cls) => `<span class="bar ${cls}">${b.v ? `<i class="${b.part ? 'part' : ''}" style="width:${((b.v / hi) * 100).toFixed(1)}%"></i>` : ''}<b>${shown(M, b)}</b></span>`,
+    say = (b) => (b.v === null ? (b.mark ? '金額なし' : '記録なし') : `${M.fmt(b.v)} ${M.unit}${b.part ? '（一部の期間）' : ''}${b.mark ? '（金額のない給油あり）' : ''}`);
+  return `${list.some((b) => b.old) ? '<p class="key sub"><span><i></i>この期間</span><span class="old"><i></i>前の年の同じ月</span></p>' : ''}<ul class="bars num">${list.map((b) => `<li role="img" aria-label="${b.name} ${say(b)}${b.old ? `、前の年 ${say(b.old)}` : ''}"><span class="l">${b.l}${b.y ? `<small>${b.y}</small>` : ''}</span><span>${bar(b, '')}${b.old ? bar(b.old, 'old') : ''}</span></li>`).join('')}</ul>`;
+};
+// 年と月の一覧表。広い画面では行が年、狭い画面では行が月。値が大きいほど濃い色にする
+const monthTable = (M, years, every) => {
+  const mm = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')),
+    full = [...every.values()].filter((b) => b.v !== null && !b.part).map((b) => b.v),
+    lo = Math.min(...full),
+    hi = Math.max(...full),
+    deep = (v) => (hi > lo ? Math.round(5 + 40 * Math.max(0, Math.min(1, (v - lo) / (hi - lo)))) : 20),
+    cell = (y, m) => {
+      const b = every.get(`${y}-${m}`);
+      return !b || b.v === null ? `<td>${b ? shown(M, b) : '–'}</td>` : `<td class="${b.part ? 'part' : ''}" style="background:color-mix(in srgb,var(--mark) ${deep(b.v)}%,transparent)">${shown(M, b)}</td>`;
+    },
+    table = (cls, cols, rows) => `<div class="grid-t num ${cls}"><table><thead><tr><td></td>${cols.map((c) => `<th scope="col">${c}</th>`).join('')}</tr></thead><tbody>${rows.map(([h, c]) => `<tr><th scope="row">${h}</th>${c.join('')}</tr>`).join('')}</tbody></table></div>`;
+  return `<h3>月ごとの一覧（色が濃いほど${M.deep}）</h3>${table('wide', mm.map((m) => `${+m}月`), years.map((y) => [`${y}年`, mm.map((m) => cell(y, m))]))}${table('narrow', years.map((y) => `${y}年`), mm.map((m) => [`${+m}月`, years.map((y) => cell(y, m))]))}`;
+};
 const segs = (cls, label, attr, now, list) =>
   `<div class="seg ${cls}" role="group" aria-label="${label}">${list.map(([k, l]) => `<button data-${attr}="${esc(k)}" aria-pressed="${k === now}">${esc(l)}</button>`).join('')}</div>`;
 // 画面の上の見出し。左右の矢印で次の乗り物へ、名前を押すと一覧が開く
@@ -175,40 +218,37 @@ const views = {
       s = summary(all, from),
       dist = distances(fills, from),
       perMonth = dist.days ? (dist.total / dist.days) * (365.25 / 12) : null,
-      // 何年分も並ぶときは、目盛りに年も入れる
-      tick = (d, plain) => (range === 'all' ? `${d.slice(2, 4)}/${+d.slice(5, 7)}` : plain),
-      // 走行距離は、全期間なら年ごと、それ以外は月ごと。記録が1年分だけのときは、棒が1本になるので月ごと
-      years = range === 'all' ? byYear(dist.months) : [],
+      noYen = s.rows.filter((r) => !r.yen).length,
+      M = METRICS[metric],
+      months = monthly(fills),
+      every = new Map(months.map((m) => [m.month, M.of(m)])),
+      // 全期間は年ごと、それ以外は月ごと。記録が1年分だけのときは、棒が1本になるので月ごと
+      years = range === 'all' ? byYear(months) : [],
       yearly = years.length > 1,
-      distName = `${yearly ? '年' : '月'}ごとの走行距離`,
-      bars = yearly ? years.map((y) => ({ v: y.km, l: `${y.year}年`, t: `${y.year}年${y.part ? '（一部の期間）' : ''}`, part: y.part })) : dist.months.map((m) => ({ v: m.km, l: tick(m.month, `${+m.month.slice(5)}月`), t: `${ym(m.month)}${m.part ? '（一部の期間）' : ''}`, part: m.part })),
+      bars = yearly
+        ? years.map((y) => ({ ...M.of(y), name: `${y.year}年`, l: `${y.year}年` }))
+        : months.filter((m) => m.month >= from.slice(0, 7)).map(({ month: k }, i) => ({ ...every.get(k), name: ym(k), l: `${+k.slice(5)}月`, y: !i || k.endsWith('-01') ? `${k.slice(0, 4)}年` : '', old: every.get(`${k.slice(0, 4) - 1}${k.slice(4)}`) }));
+    while (bars.length && bars.at(-1).v === null && !bars.at(-1).mark) bars.pop();
+    // 何年分も並ぶときは、目盛りに年も入れる
+    const tick = (d) => (range === 'all' ? `${d.slice(2, 4)}/${+d.slice(5, 7)}` : md(d)),
       best = [...s.ok].sort((a, b) => b.kmL - a.kmL),
-      mon = new Map();
-    if (s.rows.length) {
-      const [y, m] = s.rows[0].date.split('-').map(Number),
-        end = s.rows.at(-1).date.slice(0, 7);
-      for (let i = 0; ; i++) {
-        const k = iso(new Date(y, m - 1 + i, 1)).slice(0, 7);
-        mon.set(k, 0);
-        if (k >= end) break;
-      }
-      s.rows.forEach((r) => mon.set(r.date.slice(0, 7), mon.get(r.date.slice(0, 7)) + r.yen));
+      seen = [...bars, ...bars.map((b) => b.old), ...(yearly ? every.values() : [])].filter(Boolean),
+      tile = (l, v, sub) => `<div><span class="sub">${l}</span><b>${v}</b>${sub ? `<span class="sub">${sub}</span>` : ''}</div>`,
+      line = (t, u) => `<h3 class="line">${t}<span class="sub">${u}</span></h3><svg class="chart" id="c1" role="img" aria-label="${t}"></svg>`;
+    let more = '';
+    if (metric === 'eco') {
+      charts.push(['#c1', eco(s.ok).map((d, i) => ({ ...d, l: tick(s.ok[i].date) })), { unit: 'km/L', avg: s.avg }]);
+      more = `${line('給油ごとの燃費', 'km/L・点線は平均')}${best.length > 1 ? `<p class="sub num" style="margin-top:8px">最高は${slash(best[0].date)}の${n1(best[0].kmL)} km/L、最低は${slash(best.at(-1).date)}の${n1(best.at(-1).kmL)} km/Lです。</p>` : ''}`;
     }
-    charts.push(
-      ['#c1', eco(s.ok).map((d, i) => ({ ...d, l: tick(s.ok[i].date, d.l) })), { unit: 'km/L', avg: s.avg }],
-      ['#c2', s.rows.filter((r) => r.yen).map((r) => ({ v: r.yen / r.litres, l: tick(r.date, md(r.date)), t: slash(r.date) })), { unit: '円/L' }],
-      ['#c3', [...mon].map(([k, v]) => ({ v, l: tick(k, `${+k.slice(5)}月`), t: ym(k) })), { type: 'col', unit: '円', digits: 0 }],
-      ['#c4', bars, { type: 'col', unit: 'km', digits: 0 }],
-    );
-    const tile = (l, v) => `<div><span class="sub">${l}</span><b>${v}</b></div>`,
-      head = (t, u) => `<header><h2>${t}</h2><span class="sub">${u}</span></header>`,
-      svg = (id, l) => `<svg class="chart" id="${id}" role="img" aria-label="${l}"></svg>`;
+    if (metric === 'yen') {
+      charts.push(['#c1', s.rows.filter((r) => r.yen).map((r) => ({ v: r.yen / r.litres, l: tick(r.date), t: slash(r.date) })), { unit: '円/L' }]);
+      more = line('給油ごとのガソリン単価', '円/L');
+    }
     return `${top}${segs('', '期間', 'range', range, [['3m', '3か月'], ['1y', '1年'], ['all', '全期間']])}
-    <section class="card tiles four num">${tile('平均燃費', `${n1(s.avg)} km/L`)}${tile('1kmあたり', `${n1(s.perKm)}円`)}${tile('走行距離', `${n0(dist.total)} km`)}${tile('給油代', `${n0(s.yen)}円`)}</section>
-    <section class="card">${head('燃費の推移', '点線は平均')}${svg('c1', '燃費の推移')}${best.length > 1 ? `<p class="sub num" style="margin-top:8px">最高は${slash(best[0].date)}の${n1(best[0].kmL)} km/L、最低は${slash(best.at(-1).date)}の${n1(best.at(-1).kmL)} km/Lです。</p>` : ''}</section>
-    <section class="card">${head(distName, 'km')}<p class="num" style="margin-bottom:10px"><span class="sub">1か月あたり平均</span> <b style="font-size:1.35rem">${perMonth === null ? '–' : n0(perMonth)} km</b></p>${svg('c4', distName)}
-      <p class="sub" style="margin-top:8px">給油と給油の間の距離を日数で割り振った推定です。記録漏れの区間も含みます。${bars.some((b) => b.part) ? '薄い棒は、記録がその期間の一部だけのものです。' : ''}</p></section>
-    <div class="half"><section class="card">${head('月ごとの給油代', '円')}${svg('c3', '月ごとの給油代')}</section><section class="card">${head('ガソリン単価の推移', '円/L')}${svg('c2', 'ガソリン単価の推移')}</section></div>`;
+    <section class="card tiles four num" aria-label="この期間のまとめ">${tile('平均燃費', `${n1(s.avg)} km/L`)}${tile('1kmあたり', `${n1(s.perKm)}円`)}${tile('走行距離', `${n0(dist.total)} km`, perMonth === null ? '' : `1か月平均 ${n0(perMonth)} km`)}${tile('ガソリン代', `${n0(s.yen)}円`, noYen ? `金額なしの${noYen}件を除く` : '')}</section>
+    <section class="card"><div class="tabs" role="group" aria-label="比べるもの">${Object.entries(METRICS).map(([k, m]) => `<button data-metric="${k}" aria-pressed="${k === metric}">${m.name}</button>`).join('')}</div>
+      <header><h2>${yearly ? '年' : '月'}ごとの${M.name}</h2><span class="sub">${M.unit}</span></header>${barList(M, bars)}${yearly ? monthTable(M, years.map((y) => y.year), every) : ''}
+      <p class="sub" style="margin-top:8px">${M.note}${seen.some((b) => b.part && b.v !== null) ? `点線の囲みは、${M.part}` : ''}${seen.some((b) => b.mark) ? '※は金額のない給油を含み、その分は入っていません。' : ''}</p>${more}</section>`;
   },
   settings() {
     const { savedAt } = S.info(),
@@ -219,7 +259,11 @@ const views = {
     <section class="card"><h2>家計簿から取り込む</h2><p class="sub gap">家計簿アプリで書き出したファイル（.json）から、「車・バイク」の支出を取り込みます。洗車、オイル交換、物品購入、点検・車検、保険などに分けた案を、確かめてから取り込みます。前に取り込んだ支出は、二重になりません。</p><label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="book" accept=".json,application/json" hidden></label></section></div></div>`;
   },
 };
-const paint = () => charts.forEach(([s, d, o]) => chart($(s), d, o));
+const paint = () => {
+  charts.forEach(([s, d, o]) => chart($(s), d, o));
+  // 年が多くて表が横にはみ出すときは、新しい年から見せる
+  document.querySelectorAll('.grid-t').forEach((e) => (e.scrollLeft = e.scrollWidth));
+};
 const route = () => (Object.hasOwn(views, location.hash.slice(1)) ? location.hash.slice(1) : 'home');
 function draw() {
   // 記録を読み終える前に描くと、記録が0件に見えてしまう
@@ -592,6 +636,12 @@ const acts = {
   range: (v) => {
     range = v;
     draw();
+  },
+  metric: (v) => {
+    metric = v;
+    const y = scrollY;
+    draw();
+    scrollTo(0, y);
   },
   close,
   ok: submit,

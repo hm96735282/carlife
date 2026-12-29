@@ -15,7 +15,7 @@ export function economy(list) {
     litres += f.litres;
     yen = yen === null || !f.yen ? null : yen + f.yen;
     if (f.full) {
-      if (from) Object.assign(r, { span: f.odo - from.odo, used: litres, cost: yen, kmL: (f.odo - from.odo) / litres });
+      if (from) Object.assign(r, { start: from.date, span: f.odo - from.odo, used: litres, cost: yen, kmL: (f.odo - from.odo) / litres });
       from = f;
       litres = 0;
       yen = 0;
@@ -78,15 +78,41 @@ export function distances(list, since = '') {
     }
   return { months: out, total, days: Math.max(0, Math.round((Date.parse(last) - Date.parse(first)) / DAY)) };
 }
-// 月ごとの距離を、年ごとにまとめる
+// 月ごとの走行距離、燃費、ガソリン代。
+// 燃費は、満タンから満タンまでの距離（span）と量（used）を日数で月に割り振る。cover は、燃費を計算できた日数。
+// ガソリン代は給油した日の月に数える。noYen は、金額のない給油の件数
+export function monthly(list) {
+  const out = distances(list).months.map((m) => ({ ...m, days: new Date(Date.UTC(+m.month.slice(0, 4), +m.month.slice(5), 0)).getUTCDate(), span: 0, used: 0, cover: 0, yen: 0, noYen: 0, fills: 0 })),
+    at = new Map(out.map((m) => [m.month, m]));
+  for (const f of economy(list)) {
+    const m = at.get(f.date.slice(0, 7));
+    m.fills++;
+    if (f.yen) m.yen += f.yen;
+    else m.noYen++;
+    if (!f.kmL) continue;
+    const a = Date.parse(f.start),
+      n = Math.round((Date.parse(f.date) - a) / DAY);
+    for (let i = 0; i < Math.max(n, 1); i++) {
+      const d = at.get(dayOf(a + i * DAY).slice(0, 7));
+      d.span += f.span / (n || 1);
+      d.used += f.used / (n || 1);
+      if (n) d.cover++;
+    }
+  }
+  return out;
+}
+// 月ごとの集計を、年ごとにまとめる
 export function byYear(months) {
   const out = new Map();
   for (const m of months) {
-    const y = m.month.slice(0, 4),
-      o = out.get(y) || { year: y, km: 0, n: 0, part: false };
-    out.set(y, { ...o, km: o.km + m.km, n: o.n + 1, part: o.part || m.part });
+    const year = m.month.slice(0, 4),
+      o = out.get(year) || { year, n: 0, part: false };
+    for (const k of ['km', 'days', 'span', 'used', 'cover', 'yen', 'noYen', 'fills']) o[k] = (o[k] || 0) + m[k];
+    o.n++;
+    o.part ||= m.part;
+    out.set(year, o);
   }
-  return [...out.values()].map(({ n, ...o }) => ({ ...o, part: o.part || n < 12 }));
+  return [...out.values()].map((o) => ({ ...o, part: o.part || o.n < 12 }));
 }
 
 // 同じ車の、同じ日・同じ金額・同じ量の記録。二重に入れたかもしれないもの

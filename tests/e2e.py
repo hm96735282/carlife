@@ -76,7 +76,12 @@ with sync_playwright() as p:
     g.locator("[data-vedit]").nth(2).click(); g.click("[data-vdel]"); g.click("[data-ok]"); g.wait_for_timeout(100); eq(g.locator("[data-vedit]").count(), 2, "削除後")
     go(g, "history"); car(g, 'v-bike'); g.wait_for_timeout(80); g.locator("[data-edit]").first.click(); g.screenshot(path=out / "pc-form.png"); g.click("[data-del]"); g.wait_for_timeout(100); eq(g.locator("[data-edit]").count(), 2, "記録の削除")
     g.click("#toast button"); g.wait_for_timeout(150); eq(g.locator("[data-edit]").count(), 3, "元に戻す")
-    go(g, "analysis"); car(g, 'v-car'); g.wait_for_timeout(80); assert "6,265 km" in g.inner_text(".tiles") and "1か月あたり平均" in g.inner_text("#main"), g.inner_text(".tiles"); assert g.locator("#main .seg").count() == 1 and "月ごとの走行距離" in g.inner_text("#main"); g.click('[data-range="all"]'); g.wait_for_timeout(60); assert g.locator("#c4 .col").count() >= 1 and g.locator("#main .seg").count() == 1; g.click('[data-range="1y"]'); g.wait_for_timeout(60); g.screenshot(path=out / "pc-analysis.png", full_page=True); go(g, "settings"); g.screenshot(path=out / "pc-settings.png")
+    go(g, "analysis"); car(g, 'v-car'); g.wait_for_timeout(80); sm = g.inner_text(".tiles"); assert "6,265 km" in sm and "1か月平均" in sm, sm
+    for r in ("all", "1y"):
+        g.click(f'[data-range="{r}"]'); g.wait_for_timeout(60); sm = g.inner_text(".tiles")
+        for k, t in (("eco", "ごとの燃費"), ("yen", "ごとのガソリン代"), ("km", "ごとの走行距離")):
+            g.click(f'[data-metric="{k}"]'); g.wait_for_timeout(60); assert t in g.inner_text("#main h2") and g.locator(".bars li").count() >= 1, (r, k); eq(g.inner_text(".tiles"), sm, "サマリーは変わらない"); eq(g.locator("#main .seg").count(), 1, "期間の切り替えは1つ")
+    g.screenshot(path=out / "pc-analysis.png", full_page=True); go(g, "settings"); g.screenshot(path=out / "pc-settings.png")
     # スマートフォンへ渡し、両方で直して統合する
     f1 = export(g); c2, m = page(b, viewport={"width": 390, "height": 844}, user_agent=IPHONE, has_touch=True); m.goto(U); m.wait_for_selector(".empty"); load(m, f1); m.click("[data-ok]"); m.wait_for_timeout(200)
     assert "通勤バイク" in m.inner_text("#main"); load(m, f1); assert "17件" in m.inner_text("#sheet"); m.click("[data-close]")
