@@ -97,6 +97,7 @@ function checkOf(s) {
 // 整備ではない支出。カテゴリの名前と、カテゴリが「車・バイク」だけの支出の品目に使う
 const road = (s) => (/免許|教習|講習/.test(s) ? 'license' : /駐車|駐輪/.test(s) ? 'park' : /高速(料金|代|道路)|有料道路|通行料|ETC/i.test(s) ? 'toll' : null);
 const hit = (s) => (/車検/.test(s) ? 'inspect' : checkOf(s) || RULES.find(([, re]) => re.test(s))?.[0]);
+const TAX = /自動車税/;
 const COST = [
   ['tax', /重量税/],
   ['insurance', /自賠責/],
@@ -110,6 +111,8 @@ export function classify(t) {
     all = names.join(' '),
     bought = /購入/.test(all),
     cost = bought ? null : COST.find(([, re]) => names.some((n) => re.test(n)))?.[0] || null;
+  // 自動車税と軽自動車税。車検で払う重量税は「自動車重量税」なので、ここには入らない
+  if (names.some((n) => TAX.test(n))) return { type: 'cartax', cost: null };
   if (!bought && t.marks.includes('車検')) return { type: 'inspect', cost };
   const own = names.map(hit).find(Boolean);
   // カテゴリが「点検」だけなら、12か月か24か月かは品目とメモから読む
@@ -121,6 +124,7 @@ export function classify(t) {
   const way = names.map(road).find(Boolean);
   if (way) return { type: way, cost };
   if (/工具|用品/.test(all)) return { type: 'goods', cost };
+  if ((!names.length || /税/.test(all)) && TAX.test(norm(t.item))) return { type: 'cartax', cost: null, guess: true };
   // 駐車場や税金などは、品目に「車検」などの言葉があっても推定しない
   if (names.length && !/整備|修理|メンテ|部品|工賃/.test(all)) return { type: 'unsorted', cost };
   const g = (!names.length && road(norm(t.item))) || hit(norm(t.item)) || hit(norm(t.memo));
@@ -139,7 +143,9 @@ export function vehicleOf(t, vehicles) {
     const l = car === bike ? [] : vehicles.filter((v) => v.type === (car ? 'car' : 'bike'));
     return l.length === 1 ? l[0].id : '';
   };
-  const tag = only(words.some((w) => /^(自動)?車$|^自動車税$/.test(w)), words.some((w) => /バイク|二輪/.test(w)));
+  const bike = words.some((w) => /バイク|二輪/.test(w)),
+    // 「自動車税」のカテゴリは車とみなすが、バイクの印があれば、そちらを優先する
+    tag = only(words.some((w) => /^(自動)?車$/.test(w)) || (!bike && words.includes('自動車税')), bike);
   if (tag) return tag;
   const s = norm(`${t.item} ${t.memo}`),
     said = vehicles.filter((v) => norm(v.name).length > 1 && s.includes(norm(v.name)));

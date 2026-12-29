@@ -3,7 +3,7 @@ import { plan, readBook, suggest, toData } from './book.js';
 import { chart, periods } from './charts.js';
 import { before, byYear, digits, distances, economy, monthly, parseForm, summary, twinOf } from './fuel.js';
 import { DOCS, PARTS, dueOf, era, eraOfYear, fieldsOf, maxOf, parsePaper, unitOf } from './paper.js';
-import { COSTS, GROUPS, INSPECTS, LAPS, LEGAL, PAGES, SIDES, TYPES, canSelf, canShare, costKeys, daysTo, expiry, groupOf, guessOdo, noFilterInfo, noOdo, pageList, parseService, reshape, rest, sideOf, sinceLast, sinceNow, sortServices, total } from './service.js';
+import { COSTS, GROUPS, INSPECTS, LAPS, LEGAL, PAGES, SIDES, TYPES, canSelf, canShare, costKeys, daysTo, expiry, groupOf, guessOdo, noFilterInfo, noOdo, pageList, parseService, reshape, rest, sideOf, sinceLast, sinceNow, sortServices, total, totals } from './service.js';
 import * as S from './store.js';
 
 const $ = (s) => document.querySelector(s),
@@ -53,6 +53,7 @@ const KIND = {
   insure: ['law', 'M12 3.5l7 2.5v5.5c0 4.3-2.9 7.3-7 9c-4.1-1.7-7-4.7-7-9V6zM12 9v6M9 12h6'],
   park: ['road', 'M4.5 4.5h15v15h-15zM10 16.5v-9h2.8a2.7 2.7 0 0 1 0 5.4H10'],
   toll: ['road', 'M8.5 4L4.5 20M15.5 4l4 16M12 4.5v3M12 10.5v3M12 16.5v3'],
+  cartax: ['law', 'M5.5 3.5h13v17h-13zM9 7.5l3 4.5l3-4.5M12 12v5M9.5 12.3h5M9.5 14.8h5'],
   license: ['law', 'M3.5 6h17v12.5h-17zM7 10.3a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0-3.4 0M6 15.6c.4-1.5 1.3-2.1 2.7-2.1s2.3.6 2.7 2.1M14 10.3h3.5M14 14h3.5'],
   other: ['', 'M6 12h.01M12 12h.01M18 12h.01'],
   unsorted: ['', 'M9 9.3a3 3 0 1 1 4.2 2.7c-.8.4-1.2 1-1.2 2M12 17.5h.01'],
@@ -67,6 +68,7 @@ let form = null, // 開いている入力画面 { kind: 'fill' | 'service' | 'pa
   range = '1y',
   metric = 'km', // 分析で比べるもの。METRICS のどれか
   hist = 'fill', // 履歴に出すもの。給油（fill）、整備（fix）、費用（cost）
+  year = '', // 費用の履歴を、1つの年に絞る
   only = '', // 整備と費用の履歴を、1つの種類に絞る
   drawnOn = today(),
   stale = false, // 入力中に、別の画面で記録が変わった
@@ -285,19 +287,33 @@ const views = {
     <section class="card"><header><h2>最近の給油</h2><button class="link" data-go="history:fill">すべて見る</button></header>${all.slice(-3).reverse().map((r) => row(r, list)).join('')}</section>${recent()}`;
   },
   history() {
+    const v = S.vehicle().id,
+      // 費用の合計。絞っていなければ種類ごとに、1つの種類に絞ったらその累計を出す。整備のページでは、絞ったときだけ全期間で出す
+      sums = (services, fills, years, y, now) => {
+        const rows = totals(services, fills, y).filter((o) => !now || o.type === now),
+          sum = (a, k) => a.reduce((t, o) => t + o[k], 0),
+          max = Math.max(1, ...rows.map((o) => o.yen)),
+          none = sum(rows, 'none'),
+          title = now ? `${LABEL[now]}の${y ? `費用（${+y}年）` : '累計費用'}` : '種類ごとの合計',
+          pick = years.length ? `<select data-year aria-label="期間"><option value="">全期間</option>${years.map((k) => `<option ${k === y ? 'selected' : ''} value="${k}">${+k}年</option>`).join('')}</select>` : '',
+          bars = rows.map((o) => `<div class="sum">${badge(o.type)}<div><p><span>${LABEL[o.type]}<span class="sub num">${[o.shared && '共通', o.n && `${o.n}件`, o.none && `金額なし${o.none}件`].filter(Boolean).join('・')}</span></span><b class="num">${o.n ? `${n0(o.yen)}円` : '–'}</b></p>${o.yen ? `<i style="width:${Math.max(1, (o.yen / max) * 100).toFixed(1)}%"></i>` : ''}</div></div>`).join(''),
+          notes = [now && y && `全期間の累計は${n0(sum(totals(services, fills).filter((o) => o.type === now), 'yen'))}円です。`, none && `金額の入っていない記録が${none}件あります。合計には含みません。`, rows.some((o) => o.shared) && '「共通」の記録は、どの乗り物の合計にも入ります。'].filter(Boolean);
+        return `<section class="card sums"><header><h2>${title}</h2>${pick}</header><p class="yen num"><b>${n0(sum(rows, 'yen'))}</b>円${now ? `<span class="sub">${sum(rows, 'n')}件</span>` : ''}</p>${now ? '' : bars}${notes.map((t) => `<p class="sub num">${t}</p>`).join('')}</section>`;
+      };
     const top = `${header('履歴')}${segs('', '履歴の種類', 'hist', hist, [['fill', '給油'], ...Object.entries(PAGES)])}`;
     if (hist !== 'fill') {
-      const v = S.vehicle().id,
-        fills = S.fills(v),
+      const fills = S.fills(v),
         services = S.services(v),
-        list = pageList(hist, services, fills).reverse(),
+        whole = pageList(hist, services, fills).reverse(),
+        years = [...new Set([...services, ...fills].map((x) => x.date.slice(0, 4)))].sort().reverse(),
+        inYear = hist === 'cost' && years.includes(year) ? year : '',
+        list = whole.filter((x) => x.date.startsWith(inYear)),
         have = Object.keys(LABEL).filter((k) => list.some((x) => groupOf(x.type) === k)),
         now = have.includes(only) ? only : '',
-        months = new Map(),
-        none = hist === 'cost' ? fills.filter((f) => !f.yen).length + services.filter((x) => x.yen === null).length : 0;
+        months = new Map();
       for (const x of list) if (!now || groupOf(x.type) === now) months.set(x.date.slice(0, 7), [...(months.get(x.date.slice(0, 7)) || []), x]);
-      if (!list.length) return `${top}<section class="card empty"><p>${esc(S.vehicle().name)}の${PAGES[hist]}の記録はまだありません。</p><button class="btn pri" data-new style="margin-top:14px">最初の記録を入力</button></section>`;
-      return `${top}${hist === 'fix' ? due() : ''}${have.length > 1 ? `<div class="chips slide" role="group" aria-label="種類で絞る">${[['', 'すべて'], ...have.map((k) => [k, LABEL[k]])].map(([k, l]) => `<button class="chip" data-only="${k}" aria-pressed="${k === now}">${k && badge(k)}${l}</button>`).join('')}</div>` : ''}${hist === 'fix' && (!now || Object.hasOwn(LAPS, now)) ? laps(now) : ''}${now === 'unsorted' ? cats(list.filter((x) => x.type === now)) : ''}${none ? `<p class="sub gap">金額の入っていない記録が${none}件あります。合計には含みません。</p>` : ''}${hist === 'fix' && list.some((x) => guess(x)) ? '<p class="sub gap">「約」の距離は、前後の記録の日付から推測した値と、それを使って計算した値です。記録を押すと、実際の距離を入れられます。</p>' : ''}${[...months].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${hist === 'fix' ? `${a.length}件` : `${n0(a.reduce((s, x) => s + (x.yen || 0), 0))}円`}</span></div><section class="card" style="padding-block:4px">${a.map((x) => serviceRow(x, hist)).join('')}</section>`).join('')}`;
+      if (!whole.length) return `${top}<section class="card empty"><p>${esc(S.vehicle().name)}の${PAGES[hist]}の記録はまだありません。</p><button class="btn pri" data-new style="margin-top:14px">最初の記録を入力</button></section>`;
+      return `${top}${hist === 'fix' ? due() : ''}${have.length > 1 ? `<div class="chips slide" role="group" aria-label="種類で絞る">${[['', 'すべて'], ...have.map((k) => [k, LABEL[k]])].map(([k, l]) => `<button class="chip" data-only="${k}" aria-pressed="${k === now}">${k && badge(k)}${l}</button>`).join('')}</div>` : ''}${hist === 'fix' && (!now || Object.hasOwn(LAPS, now)) ? laps(now) : ''}${now === 'unsorted' ? cats(list.filter((x) => x.type === now)) : ''}${hist === 'cost' ? sums(services, fills, years, inYear, now) : now ? sums(services, [], [], '', now) : ''}${hist === 'fix' && list.some((x) => (!now || groupOf(x.type) === now) && guess(x)) ? '<p class="sub gap">「約」の距離は、前後の記録の日付から推測した値と、それを使って計算した値です。記録を押すと、実際の距離を入れられます。</p>' : ''}${[...months].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${hist === 'fix' ? `${a.length}件` : `${n0(a.reduce((s, x) => s + (x.yen || 0), 0))}円`}</span></div><section class="card" style="padding-block:4px">${a.map((x) => serviceRow(x, hist)).join('')}</section>`).join('')}`;
     }
     const list = S.fills(S.vehicle().id),
       g = new Map();
@@ -425,7 +441,7 @@ function previewPaper() {
 }
 const recSeg = (f) => (f.id ? '' : segs('', '記録の種類', 'rec', f.side || 'fill', [['fill', '給油'], ...Object.entries(SIDES)]));
 const carSelect = (f) => (S.vehicles().length > 1 ? `<label class="f" style="border:0"><span>乗り物</span><select id="f-vehicleId" data-f="vehicleId">${canShare(f.type) ? `<option value="" ${f.vehicleId ? '' : 'selected'}>共通（乗り物を決めない）</option>` : ''}${S.vehicles().map((v) => `<option value="${esc(v.id)}" ${v.id === f.vehicleId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : '');
-const HINT = { wash: '手洗い、洗車機など', oil: '銘柄、量など', tire: '銘柄、サイズなど', parts: 'ワイパー、電池など', goods: '買った物', inspect: '交換した部品など', check12: '交換した部品など', check24: '交換した部品など', check: '点検の内容など', insure: '任意保険、自賠責など', park: '用事など', toll: '区間など', license: '更新、教習、講習など', other: '修理など', unsorted: '' };
+const HINT = { wash: '手洗い、洗車機など', oil: '銘柄、量など', tire: '銘柄、サイズなど', parts: 'ワイパー、電池など', goods: '買った物', inspect: '交換した部品など', check12: '交換した部品など', check24: '交換した部品など', check: '点検の内容など', insure: '任意保険、自賠責など', park: '用事など', toll: '区間など', cartax: '2026年度分など', license: '更新、教習、講習など', other: '修理など', unsorted: '' };
 const parsed = () => parseForm(form, S.fills(form.vehicleId), today());
 function preview() {
   const { data, err, ok } = parsed(),
@@ -487,7 +503,7 @@ const sheets = {
       costs = (ks) => ks.map((k) => num(k, COSTS[k], '円', '任意')).join(''),
       last = Math.max(0, ...[...S.fills(f.vehicleId), ...S.services(f.vehicleId)].filter((x) => x.id !== f.id).map((x) => x.odo || 0)),
       chips = `<div class="chips" role="group" aria-label="種類">${Object.entries(GROUPS).filter(([k]) => (f.id ? k !== 'unsorted' || f.src : k !== 'unsorted' && sideOf(k) === f.side)).map(([k, l]) => `<button class="chip" data-type="${k}" aria-pressed="${k === groupOf(f.type)}">${badge(k)}${l}</button>`).join('')}</div>`,
-      quick = ['park', 'toll', 'license'].includes(f.type), // 日付と金額だけで済むように、金額を先に置く
+      quick = ['park', 'toll', 'cartax', 'license'].includes(f.type), // 日付と金額だけで済むように、金額を先に置く
       kinds = INSPECTS.includes(f.type) ? `${segs('', '点検・車検の種類', 'insp', f.type, INSPECTS.filter((k) => k !== 'check').map((k) => [k, TYPES[k]]))}${f.type === 'check' ? '<p class="warn-t gap">12か月点検か24か月点検かが決まっていません。分かれば選んでください。</p>' : ''}` : '';
     return shell(
       `${SIDES[f.id ? sideOf(f.type) : f.side]}を${f.id ? '直す' : '入力'}`,
@@ -502,7 +518,7 @@ const sheets = {
       ${f.type === 'inspect' ? `<h3>法定費用</h3>${costs(LEGAL)}<h3>整備費用</h3>${costs(['parts', 'labor'])}<h3>合計</h3>` : costs(keys)}${quick ? '' : num('yen', keys.length ? '合計' : f.type === 'insure' ? '保険料' : '金額', '円')}
       ${sideOf(f.type) === 'fix' ? `<p class="sub">${keys.length ? '内訳が分からないときは、合計だけで構いません。' : ''}金額を入れると、費用の履歴にも出ます。</p>` : ''}
       <div class="pre" id="pre" aria-live="polite">${previewService()}</div>
-      ${txt('place', { goods: '購入先', insure: '保険会社', park: '駐車場', toll: '支払先', license: '支払先' }[f.type] || 'お店', '任意', uniq((noOdo(f.type) ? mine.filter((x) => x.type === f.type) : [...mine.filter((x) => !noOdo(x.type)), ...S.vehicles().flatMap((v) => S.fills(v.id))]).map((x) => x.place)))}${txt('memo', 'メモ')}`
+      ${txt('place', { goods: '購入先', insure: '保険会社', park: '駐車場', toll: '支払先', cartax: '支払先', license: '支払先' }[f.type] || 'お店', '任意', uniq((noOdo(f.type) ? mine.filter((x) => x.type === f.type) : [...mine.filter((x) => !noOdo(x.type)), ...S.vehicles().flatMap((v) => S.fills(v.id))]).map((x) => x.place)))}${txt('memo', 'メモ')}`
           : `<div class="pre" id="pre" aria-live="polite">${previewService()}</div>`
       }
       ${f.id ? '<button class="btn danger" data-del style="width:100%;margin-top:14px">この記録を削除</button>' : ''}`,
@@ -619,6 +635,7 @@ async function submit() {
       // 今の履歴のページに出ない記録なら、出るページに切り替える。絞り込みで隠れるときは、絞り込みを外す
       if (hist !== 'fill' && !pageList(hist, [data], []).length) hist = hist === 'fix' ? 'cost' : 'fix';
       if (only !== groupOf(data.type)) only = '';
+      if (!data.date.startsWith(year)) year = '';
       const undo = await S.put([{ id: f.id || crypto.randomUUID(), kind: 'service', data }]);
       if (data.vehicleId) await S.pickVehicle(data.vehicleId);
       close();
@@ -888,7 +905,7 @@ const acts = {
       reshape(form, { type: groupOf(form.type) === t ? form.type : t });
     } else form.type = t;
     drawSheet();
-    $(!touch && ['park', 'toll', 'license'].includes(t) ? '#f-yen' : `#sheet [data-type="${t}"]`).focus();
+    $(!touch && ['park', 'toll', 'cartax', 'license'].includes(t) ? '#f-yen' : `#sheet [data-type="${t}"]`).focus();
   },
   vdel: () => {
     const { id } = form,
@@ -948,6 +965,11 @@ document.addEventListener('click', (e) => {
   if (k) run(() => acts[k](el.dataset[k]));
 });
 document.addEventListener('change', (e) => {
+  if ('year' in e.target.dataset) {
+    year = e.target.value;
+    draw();
+    return $('[data-year]').focus();
+  }
   const fn = { file: receive, book: receiveBook }[e.target.id];
   if (!fn) return;
   const [file] = e.target.files;

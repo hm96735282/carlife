@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { packRecords, unpackRecords } from '../docs/js/pack.js';
-import { expiry, guessOdo, pageList, parseService, reshape, rest, sinceLast, sinceNow, total } from '../docs/js/service.js';
+import { expiry, guessOdo, pageList, parseService, reshape, rest, sinceLast, sinceNow, total, totals } from '../docs/js/service.js';
 const form = (o) => ({ id: null, vehicleId: 'v', type: 'oil', by: 'shop', date: '2026-02-01', title: '', km: '', yen: '', insurance: '', tax: '', stamp: '', parts: '', labor: '', auto: true, until: '', place: '', memo: '', ...o });
 const p = (o, s = [], f = []) => parseService(form(o), s, f, '2026-12-31');
 test('内訳を入れると合計が出る', () => { const f = form({ parts: '5000', labor: '1800' }); total(f); assert.equal(f.yen, '6800'); assert.equal(rest(p(f).data), 0); assert.equal(p({ parts: '500' }).data.yen, 500); });
@@ -49,3 +49,8 @@ test('オイルフィルターの交換は、していない・未記入を区�
   assert.equal('filter' in p({}).data, false); assert.deepEqual([p({ filter: true }).data.filter, p({ filter: false }).data.filter, 'filter' in p({ filter: true, type: 'tire' }).data], [true, false, false]);
   const t = packRecords([v, { ...s(), data: p({ filter: false }).data }]); assert.equal(JSON.parse(t).version, 7); assert.equal(unpackRecords(t).records[1].data.filter, false); assert.throws(() => unpackRecords(packRecords([v, s({ filter: true })]))); assert.throws(() => unpackRecords(packRecords([v, { ...s(), data: { ...p({}).data, filter: 1 } }])));
 });
+test('種類ごとの合計は、ガソリンも含めて多い順に出し、金額のない記録は件数だけ数える', () => {
+  const x = (type, yen, date = '2026-05-01', o) => ({ id: type, vehicleId: 'v', type, yen, date, ...o }), l = [x('wash', 700), x('wash', 800, '2025-05-01'), x('wash', null), x('inspect', 90000), x('check12', 15000), x('license', 3000, '2026-05-01', { vehicleId: '' }), x('tire', null)], f = [{ date: '2026-05-02', yen: 5000 }, { date: '2026-05-03', yen: 0 }];
+  assert.deepEqual(totals(l, f).map((o) => [o.type, o.yen, o.n, o.none, o.shared]), [['inspect', 105000, 2, 0, 0], ['fuel', 5000, 1, 1, 0], ['license', 3000, 1, 0, 1], ['wash', 1500, 2, 1, 0], ['tire', 0, 0, 1, 0]]); assert.equal(totals(l, f, '2025').length, 1); assert.deepEqual(totals([], []), []);
+});
+test('自動車税は、日付と金額だけで記録でき、書き出しは版9になる', () => { const { data, err } = p({ type: 'cartax', yen: '30500', km: '5' }); assert.deepEqual([err, data.odo, data.yen], ['', null, 30500]); const t = packRecords([v, { ...s(), data }]); assert.equal(JSON.parse(t).version, 9); assert.equal(unpackRecords(t).records.length, 2); assert.match(p({ type: 'cartax', vehicleId: '' }).err, /乗り物/); });

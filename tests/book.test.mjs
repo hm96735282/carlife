@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classify, plan, readBook, suggest, toData } from '../docs/js/book.js';
+import { classify, plan, readBook, suggest, toData, vehicleOf } from '../docs/js/book.js';
 import { packRecords, unpackRecords } from '../docs/js/pack.js';
 // 家計簿の用意した構成と同じ形の、架空の記録
 const tag = (id, name, parent = null, o = {}) => ({ id, kind: 'tag', data: { name, parent, ...o }, updatedAt: 1 }),
@@ -41,5 +41,11 @@ test('以前の形と、まとめたり消したりしたカテゴリも読む',
 });
 test('ほかのファイルは断る', () => { assert.throws(() => readBook('{}'), /家計簿/); assert.throws(() => readBook('{"app":"carlife","records":[]}'), /給油記録アプリ/); });
 test('駐車場は、手で入れた同じ日の記録とだけ重なりを調べる', () => { const u = (date) => go([tx('1', D, 500, ['park', 'm03'])], { services: [{ id: 'h', vehicleId: 'c', type: 'park', date, yen: 500, title: '' }] }).rows[0].use; assert.deepEqual([u(D), u('2026-05-02')], [false, true]); });
-test('未分類のカテゴリから、付け替える種類の案を出す', () => assert.deepEqual(['駐車場', '高速料金', '任意保険', '免許・教習', 'カテゴリなし', '税金 › 自動車税'].map(suggest), ['park', 'toll', 'insure', 'license', '', '']));
+test('未分類のカテゴリから、付け替える種類の案を出す', () => assert.deepEqual(['駐車場', '高速料金', '任意保険', '免許・教習', 'カテゴリなし', '税金 › 自動車税'].map(suggest), ['park', 'toll', 'insure', 'license', '', 'cartax']));
 test('免許・講習は「共通」にし、乗り物を選ばなくても取り込める。ほかの種類に変えたら乗り物を求める', () => { const r = [tx('1', D, 3000, ['lic', 'm03'])], u = (o) => { const p = go(r, { pick: { 'book-1': o } }); return [p.ready.length, p.noCar.length, p.rows[0].vehicleId]; }; assert.deepEqual(u({}), [1, 0, '']); assert.deepEqual(u({ vehicleId: 'b' }), [1, 0, 'b']); assert.deepEqual(u({ type: 'other', vehicleId: '' }), [0, 1, '']); });
+test('自動車税は、軽自動車税も含めて分ける。車検の重量税と、車検の印は混ぜない', () => {
+  const c = (names, o) => classify({ names, marks: [], item: '', memo: '', ...o }).type;
+  assert.deepEqual([c(['自動車税']), c(['税金', '軽自動車税']), c(['自動車税'], { marks: ['車検'] }), c(['税金'], { item: '自動車税 種別割' }), c([], { item: '軽自動車税' })], Array(5).fill('cartax'));
+  assert.deepEqual([c(['車検法定費用', '自動車重量税'], { marks: ['車検'] }), c(['自動車重量税'])].includes('cartax'), false);
+  const vs = [{ id: 'c', name: '車', type: 'car' }, { id: 'b', name: 'バイク', type: 'bike' }], w = (names, marks = []) => vehicleOf({ names, marks, item: '', memo: '' }, vs); assert.deepEqual([w(['自動車税']), w(['自動車税'], ['バイク']), w(['軽自動車税'])], ['c', 'b', '']);
+});
