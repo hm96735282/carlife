@@ -184,6 +184,10 @@ with sync_playwright() as p:
         kx("k1", 10, 800, ["park", "m03"], "駅前駐車場"), kx("k2", 12, 600, ["park"], "市営駐車場"), kx("r1", 12, 2400, ["road", "m03"]), kx("e1", 15, 3000, ["cyc", "m03"]), kx("e2", 16, 1000, ["cyc", "m04"]), kx("e3", 17, 2500, ["lic"], "", "免許の更新"), kx("f1", 3, 5000, ["gas"]), kx("x1", 3, 999, [], "秘密の店")]}))
     pick = lambda q: (go(q, "settings"), q.set_input_files("#book", {"name": "k.json", "mimeType": "application/json", "buffer": book.read_bytes()}), q.wait_for_timeout(150))
     sec = lambda q, k: (q.click(f'[data-sec="{k}"] > summary'), q.wait_for_timeout(100))
+    # 家計簿の分類の更新。変わる内容を見せ、変えた分だけのファイルを作る。このアプリの記録は変えない
+    go(y, "settings"); y.set_input_files("#regroup", {"name": "k.json", "mimeType": "application/json", "buffer": book.read_bytes()}); y.wait_for_timeout(150); t = y.inner_text("#sheet"); assert "車検法定費用 › 自動車重量税" in t and "→ 税金 › 自動車重量税" in t and "秘密の店" not in t, t; y.screenshot(path=out / "sp-regroup.png")
+    with y.expect_download() as d: y.click("[data-ok]")
+    assert d.value.suggested_filename.startswith("家計簿の更新用-"); j = json.loads(Path(d.value.path()).read_text()); assert j["app"] == "kakeibo" and j["records"] and all(r["kind"] == "tag" for r in j["records"]), j; y.wait_for_selector("#sheet", state="hidden")
     pick(y); t = y.inner_text("#sheet"); assert "9件を取り込みます" in t.replace("\n", "") and "決まっていない3件" in t and "ガソリン1件" in t and "未分類: 自転車" in t and "高速料金" in t and "重なっているかもしれない" in t and "秘密の店" not in t, t; y.screenshot(path=out / "sp-book.png"); eq(y.evaluate("document.querySelector('.body').scrollWidth-document.querySelector('.body').clientWidth"), 0, "確認画面の横はみ出し")
     sec(y, "oil"); t = y.inner_text('[data-sec="oil"]'); assert "<b>10W-40</b>" in t and "2件をまとめています" in t and "6,700円" in t, t; y.locator('[data-sec="oil"]').scroll_into_view_if_needed(); y.screenshot(path=out / "sp-book-oil.png")
     y.click('[data-cut="book-o1"]'); assert "まとめ直す" in y.inner_text("#sheet"); y.locator('[data-cut="book-o1"]').first.click(); assert "まとめ直す" not in y.inner_text("#sheet")
