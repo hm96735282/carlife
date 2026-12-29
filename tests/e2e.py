@@ -44,6 +44,10 @@ def export(g):
     g.wait_for_timeout(100); return d.value.path()
 def load(g, f):
     go(g, "settings"); g.set_input_files("#file", {"name": "給油記録-PC-2026-12-01-0900.json", "mimeType": "application/json", "buffer": Path(f).read_bytes()}); g.wait_for_timeout(150)
+pill = lambda g: g.inner_text(".sync")
+def save(g):
+    with g.expect_download() as d: g.click(".sync")
+    until(lambda: pill(g) == "保存済み"); return Path(d.value.path()).read_text()
 day = lambda n: (date.today() - timedelta(days=n)).isoformat()
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=sys.argv[1] if len(sys.argv) > 1 else None)
@@ -249,6 +253,25 @@ with sync_playwright() as p:
     f7 = export(y); z2, y2 = page(b, viewport={"width": 1280, "height": 860}); y2.goto(U); y2.wait_for_selector(".empty"); load(y2, f7); assert "車検証などの情報2件" in y2.inner_text("#sheet"), y2.inner_text("#sheet"); y2.click("[data-ok]"); y2.wait_for_timeout(150); go(y2, "home"); y2.click("[data-paper]"); y2.wait_for_selector(".papers"); y2.screenshot(path=out / "pc-paper.png", full_page=True); y2.click("[data-pedit]"); y2.screenshot(path=out / "pc-paper-form.png"); y2.click("[data-close]"); assert not y2.is_visible("#toast button"), "変えていなければ知らせない"
     y2.click("[data-pedit]"); y2.click("[data-pdel]"); y2.wait_for_timeout(150); assert "まだ登録していません" in y2.inner_text("#main"); raw = Path(export(y2)).read_text(); assert "見本 太郎" not in raw and "見本町" not in raw; y2.click('#nav a[href="#home"]'); load(y2, f7); y2.click("[data-ok]"); y2.wait_for_timeout(150); go(y2, "home"); assert "見本 300" in y2.inner_text("[data-paper]"), "控えから戻す"
     go(y2, "settings"); y2.click('[data-vedit="v-car"]'); y2.click("[data-vdel]"); assert "車検証などの情報" in y2.inner_text("#sheet"); y2.click("[data-ok]"); y2.wait_for_timeout(150); eq(y2.locator("[data-vedit]").count(), 1, "乗り物の削除"); y2.click("#toast button"); y2.wait_for_timeout(150); eq(y2.locator("[data-vedit]").count(), 2, "乗り物を戻す"); go(y2, "home"); car(y2, "v-car"); y2.wait_for_timeout(80); assert "見本 300" in y2.inner_text("[data-paper]"), "情報も戻る"; z2.close(); z.close()
+    # 右上のボタン。給油・整備・乗り物・車検証の追加、変更、削除と取り消しを未保存として示し、押すと保存する
+    z, y = page(b, viewport={"width": 1280, "height": 860}); y.goto(U); y.wait_for_selector(".empty"); eq(pill(y), "未保存なし", "最初"); y.click(".sync"); y.wait_for_selector("[data-vedit]")
+    def mark(what):
+        until(lambda: pill(y) == "未保存の変更あり"); y.reload(); y.wait_for_selector(".sync"); eq(pill(y), "未保存の変更あり", what + "（開き直し）")
+        for v in ["history", "analysis", "paper", "settings", "home"]: y.goto(U + "#" + v); y.wait_for_timeout(60); eq(pill(y), "未保存の変更あり", what + v)
+        t = save(y); y.reload(); y.wait_for_selector(".sync"); eq(pill(y), "保存済み", what + "（保存後）"); return t
+    add(y, day(9), 1000, 10, 1700); assert '"odo":1000' in mark("給油の追加"); go(y, "history"); y.click("[data-edit]"); y.fill("#f-km", "1234"); y.click("[data-ok]"); assert '"odo":1234' in mark("給油の変更")
+    go(y, "history"); y.click("[data-edit]"); y.click("[data-del]"); until(lambda: pill(y) == "未保存の変更あり"); y.click("#toast button"); until(lambda: y.locator("[data-edit]").count() == 1); mark("給油の削除の取り消し")
+    go(y, "settings"); y.click('[data-vedit="v-car"]'); y.fill("#f-name", "赤い車"); y.click("[data-ok]"); assert "赤い車" in mark("乗り物の変更")
+    # 整備・車検証は、保存の処理を直接呼ぶ。別の画面での変更も伝わる
+    n = z.new_page(); n.goto(U); n.wait_for_selector(".sync")
+    put = lambda js: n.evaluate("(async()=>{const S=await import('./js/store.js');await S.init(()=>{});" + js + "})()")
+    SV = "{vehicleId:'v-car',type:'wash',date:'2026-12-01',by:'shop',title:'',odo:null,yen:500,parts:null,labor:null,legal:null,until:'',place:'',memo:''}"
+    put("await S.put([{id:'s1',kind:'service',data:" + SV + "}])"); assert '"s1"' in mark("費用の追加"); put("await S.remove(['s1'])"); assert '"deleted":true' in mark("費用の削除")
+    put("await S.put([{id:'paper-v-car',kind:'paper',data:{vehicleId:'v-car',doc:'shaken'}}])"); mark("車検証の追加"); put("await S.remove(['paper-v-car'])"); mark("車検証の削除"); z.close()
+    # スマートフォンでは共有の画面を開く。途中で閉じたら未保存のまま
+    z, y = page(b, viewport={"width": 390, "height": 844}, user_agent=IPHONE, has_touch=True); y.goto(U); y.wait_for_selector(".empty"); add(y, day(9), 1000, 10, 1700)
+    y.evaluate("()=>{navigator.canShare=()=>true;navigator.share=async()=>{window.n=(window.n||0)+1;if(window.n===1)throw new DOMException('x','AbortError')}}")
+    y.screenshot(path=out / "phone-sync.png"); y.click(".sync"); y.wait_for_timeout(150); eq(pill(y), "未保存の変更あり", "共有を閉じた"); y.click(".sync"); until(lambda: pill(y) == "保存済み"); eq(y.evaluate("window.n"), 2, "共有"); y.screenshot(path=out / "phone-sync-done.png"); z.close()
     # ブラウザの設定（CSP）が、外部への通信を実際に止める
     x = b.new_page(); x.goto(U)
     eq(x.evaluate("fetch('https://example.invalid/').then(()=>'通った',()=>new Promise(r=>setTimeout(()=>r(window.v),100)))") if x.evaluate("addEventListener('securitypolicyviolation',e=>{window.v=e.effectiveDirective})") is None else None, "connect-src", "CSP"); x.close()
