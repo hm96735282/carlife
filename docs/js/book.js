@@ -1,6 +1,6 @@
 // 家計簿アプリのファイルから、「車・バイク」の支出を整備・車検の記録にする。画面や保存に依存しない。
 // 取り出すのは「車・バイク」の支出の日付・金額・店・品目・メモ・カテゴリだけで、ほかの支出は読み飛ばす
-import { INSPECTS, costKeys } from './service.js';
+import { INSPECTS, canShare, costKeys } from './service.js';
 
 const okDay = (s) => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 const str = (v) => (typeof v === 'string' ? v.trim() : ''),
@@ -95,7 +95,7 @@ function checkOf(s) {
   return m12 === m24 ? 'check' : m12 ? 'check12' : 'check24';
 }
 // 整備ではない支出。カテゴリの名前と、カテゴリが「車・バイク」だけの支出の品目に使う
-const road = (s) => (/駐車|駐輪/.test(s) ? 'park' : /高速(料金|代|道路)|有料道路|通行料|ETC/i.test(s) ? 'toll' : null);
+const road = (s) => (/免許|教習|講習/.test(s) ? 'license' : /駐車|駐輪/.test(s) ? 'park' : /高速(料金|代|道路)|有料道路|通行料|ETC/i.test(s) ? 'toll' : null);
 const hit = (s) => (/車検/.test(s) ? 'inspect' : checkOf(s) || RULES.find(([, re]) => re.test(s))?.[0]);
 const COST = [
   ['tax', /重量税/],
@@ -208,7 +208,8 @@ export function plan(book, vehicles, services, booked, pick = {}, cut = new Set(
       items: g,
       cut: from,
       type,
-      vehicleId: p.vehicleId ?? (uniq(g.map((t) => t.vehicleId))[0] || ''),
+      // 免許・講習は、選び直すまで「共通」にする
+      vehicleId: p.vehicleId ?? (canShare(type) ? '' : uniq(g.map((t) => t.vehicleId))[0] || ''),
       guess: !p.type && type !== 'unsorted' && !g.some((t) => t.type === type && !t.guess),
       date: g[0].date,
       yen: g.reduce((s, t) => s + t.yen, 0),
@@ -235,9 +236,12 @@ export function plan(book, vehicles, services, booked, pick = {}, cut = new Set(
   };
   match(false);
   match(true);
-  for (const r of rows) r.use = pick[r.id]?.use ?? !(r.gone || r.twin);
+  for (const r of rows) {
+    r.use = pick[r.id]?.use ?? !(r.gone || r.twin);
+    r.noCar = !r.vehicleId && !canShare(r.type);
+  }
   rows.sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : a.id < b.id ? -1 : 1));
-  return { rows, have: book.list.length - fresh.length, ready: rows.filter((r) => r.use && r.vehicleId), noCar: rows.filter((r) => r.use && !r.vehicleId) };
+  return { rows, have: book.list.length - fresh.length, ready: rows.filter((r) => r.use && !r.noCar), noCar: rows.filter((r) => r.use && r.noCar) };
 }
 
 // 保存する形にする。src は二重に取り込まないための支出のID、cat は家計簿でのカテゴリ
