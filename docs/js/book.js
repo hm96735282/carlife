@@ -98,6 +98,8 @@ function checkOf(s) {
 const road = (s) => (/免許|教習|講習/.test(s) ? 'license' : /駐車|駐輪/.test(s) ? 'park' : /高速(料金|代|道路)|有料道路|通行料|ETC/i.test(s) ? 'toll' : null);
 const hit = (s) => (/車検/.test(s) ? 'inspect' : checkOf(s) || RULES.find(([, re]) => re.test(s))?.[0]);
 const TAX = /自動車税/;
+// 車やバイクそのものの代金。用品や部品の購入は入れない
+const BODY = /車両本体|本体(代|価格|購入)|^本体$|車[両体](代|価格|購入)|^(自動車|車|バイク)(の)?(購入(代金?|費用?)?|代金?)$/;
 const COST = [
   ['tax', /重量税/],
   ['insurance', /自賠責/],
@@ -113,6 +115,7 @@ export function classify(t) {
     cost = bought ? null : COST.find(([, re]) => names.some((n) => re.test(n)))?.[0] || null;
   // 自動車税と軽自動車税。車検で払う重量税は「自動車重量税」なので、ここには入らない
   if (names.some((n) => TAX.test(n))) return { type: 'cartax', cost: null };
+  if (names.some((n) => BODY.test(n))) return { type: 'body', cost: null };
   if (!bought && t.marks.includes('車検')) return { type: 'inspect', cost };
   const own = names.map(hit).find(Boolean);
   // カテゴリが「点検」だけなら、12か月か24か月かは品目とメモから読む
@@ -120,6 +123,7 @@ export function classify(t) {
   if (own && !bought) return { type: own, cost };
   // 車検以外で払った保険。購入時の自賠責保険料もここに入れる
   if (/保険/.test(all)) return { type: 'insure', cost: null };
+  if ((!names.length || bought) && BODY.test(norm(t.item))) return { type: 'body', cost: null, guess: true };
   if (bought) return { type: 'unsorted', cost };
   const way = names.map(road).find(Boolean);
   if (way) return { type: way, cost };

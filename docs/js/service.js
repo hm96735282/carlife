@@ -1,17 +1,17 @@
 // 整備・洗車・購入・車検の記録。画面や保存に依存しない
 // check（12か月か24か月か分からない点検）と unsorted（どの種類にも当てはまらない支出）は、家計簿から取り込んだ記録だけが持つ
-export const TYPES = { wash: '洗車', oil: 'オイル交換', tire: 'タイヤ交換', parts: '消耗品交換', goods: '物品購入', inspect: '車検', check12: '12か月点検', check24: '24か月点検', check: '点検', insure: '保険', park: '駐車場', toll: '高速料金', cartax: '自動車税', license: '免許・講習', other: 'その他', unsorted: '未分類' };
+export const TYPES = { wash: '洗車', oil: 'オイル交換', tire: 'タイヤ交換', parts: '消耗品交換', goods: '物品購入', inspect: '車検', check12: '12か月点検', check24: '24か月点検', check: '点検', insure: '保険', park: '駐車場', toll: '高速料金', cartax: '自動車税', body: '本体代', license: '免許・講習', other: 'その他', unsorted: '未分類' };
 // 点検と車検は、大きな種類としては1つにまとめる
 export const INSPECTS = ['inspect', 'check12', 'check24', 'check'];
 export const groupOf = (type) => (INSPECTS.includes(type) ? 'inspect' : type);
 export const GROUPS = { ...Object.fromEntries(Object.entries(TYPES).filter(([k]) => groupOf(k) === k)), inspect: '点検・車検' };
 // 走った距離と結び付かないので、総走行距離を持たない種類
-export const noOdo = (type) => ['insure', 'park', 'toll', 'cartax', 'license'].includes(type);
+export const noOdo = (type) => ['insure', 'park', 'toll', 'cartax', 'body', 'license'].includes(type);
 // 車にもバイクにも限らない「共通」の記録（vehicleId が空）にできる種類。共通の記録は、どの乗り物の履歴にも出す
 export const canShare = (type) => type === 'license';
 // 整備（fix）と、整備ではない費用（cost）。入力の画面はこの2つに分ける
 export const SIDES = { fix: '整備', cost: 'そのほかの費用' };
-export const sideOf = (type) => (['goods', 'insure', 'park', 'toll', 'cartax', 'license', 'unsorted'].includes(type) ? 'cost' : 'fix');
+export const sideOf = (type) => (['goods', 'insure', 'park', 'toll', 'cartax', 'body', 'license', 'unsorted'].includes(type) ? 'cost' : 'fix');
 // 履歴の2つのページ。同じ記録を、目的に合わせて見せる
 //   fix: いつ、何を、何kmで整備したか。cost: 何にいくら払ったか。金額のある整備と給油（type は fuel）も入れる
 export const PAGES = { fix: '整備', cost: '費用' };

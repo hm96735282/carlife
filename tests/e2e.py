@@ -131,7 +131,7 @@ with sync_playwright() as p:
     y.locator("[data-edit]").first.click(); y.fill("#f-place", "手入力の店"); y.click("[data-ok]"); y.wait_for_selector("#sheet", state="hidden"); assert "手入力の店" in y.inner_text("#main"); go(y, "analysis"); assert "NaN" not in y.inner_text("#main"); z.close()
     # 整備と車検。内訳あり・合計だけ・金額なしで記録し、給油の集計は変えない
     z, y = page(b, viewport={"width": 390, "height": 844}); y.goto(U); y.wait_for_selector(".empty"); add(y, day(30), 1000, 10, 1700); add(y, day(10), 1200, 10, 1700)
-    COST = {"goods", "insure", "park", "toll", "cartax", "license"}
+    COST = {"goods", "insure", "park", "toll", "cartax", "body", "license"}
     def sv(t):
         k = "cost" if t in COST else "fix"; y.click("[data-new]")
         if y.locator(f'[data-rec="{k}"][aria-pressed="false"]').count(): y.click(f'[data-rec="{k}"]')
@@ -200,6 +200,8 @@ with sync_playwright() as p:
     sv("cartax"); eq((y.locator("#f-km").count(), y.locator("#f-until").count()), (0, 0), "自動車税の欄"); y.fill("#f-yen", "30500"); ok(); sv("cartax"); y.fill("#f-date", day(400)); y.fill("#f-yen", "30000"); ok(); y.click('[data-only="cartax"]'); t = y.inner_text(".sums"); assert "自動車税の累計費用" in t and "60,500円" in t.replace("\n", "") and "2件" in t, t; y.screenshot(path=out / "sp-cartax.png")
     y.select_option("[data-year]", day(0)[:4]); t = y.inner_text(".sums"); assert "30,500円" in t.replace("\n", "") and "全期間の累計は60,500円" in t, t; eq(y.locator("[data-edit]").count(), 1, "年で絞る"); y.select_option("[data-year]", ""); y.click('[data-only=""]'); eq(y.evaluate("document.documentElement.scrollWidth-innerWidth"), 0, "合計の横はみ出し"); y.screenshot(path=out / "sp-sums.png")
     y.click('[data-hist="fix"]'); eq(y.locator(".sums").count(), 0, "整備は、選んだときだけ"); y.click('[data-only="wash"]'); t = y.inner_text(".sums"); assert "洗車の累計費用" in t and "1,400円" in t.replace("\n", ""), t; y.click('[data-hist="cost"]')
+    # 本体代。含む合計と、除いた維持費の両方を出す
+    n = lambda: int("".join(c for c in y.inner_text(".sums .yen") if c.isdigit())); y.click('[data-only=""]'); eq(y.locator(".keep").count(), 0, "本体代がなければ出さない"); was = n(); sv("body"); eq(y.locator("#f-km").count(), 0, "本体代の欄"); y.fill("#f-yen", "1500000"); y.screenshot(path=out / "sp-body-form.png"); ok(); eq(n(), was + 1500000, "本体代を含む合計"); assert f"{was:,}円" in y.inner_text(".keep"), y.inner_text(".keep")
     # 免許・講習は、どの乗り物の履歴にも「共通」として出る。種類を変えると乗り物が入り、乗り物を消しても残る
     sv("license"); eq(y.input_value("#f-vehicleId"), "", "共通から始まる"); y.fill("#f-title", "更新時講習"); y.fill("#f-yen", "3300"); y.screenshot(path=out / "sp-license.png"); ok()
     for i in range(2): y.click('[data-only="license"]'); t = y.inner_text("#main"); eq(y.locator("[data-edit]").count(), 2, "共通の記録"); assert "共通" in t and "更新時講習" in t, t; y.click('[data-step="1"]'); y.wait_for_timeout(100)

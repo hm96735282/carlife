@@ -49,3 +49,8 @@ test('自動車税は、軽自動車税も含めて分ける。車検の重量�
   assert.deepEqual([c(['車検法定費用', '自動車重量税'], { marks: ['車検'] }), c(['自動車重量税'])].includes('cartax'), false);
   const vs = [{ id: 'c', name: '車', type: 'car' }, { id: 'b', name: 'バイク', type: 'bike' }], w = (names, marks = []) => vehicleOf({ names, marks, item: '', memo: '' }, vs); assert.deepEqual([w(['自動車税']), w(['自動車税'], ['バイク']), w(['軽自動車税'])], ['c', 'b', '']);
 });
+test('本体代は、車やバイクそのものの代金だけにする', () => {
+  const c = (names, item = '') => classify({ names, marks: [], item, memo: '' }).type;
+  assert.deepEqual([c(['本体代']), c(['購入', '車両本体価格']), c(['車両代']), c(['バイク購入']), c(['購入費用'], '車両本体'), c([], '本体代')], Array(6).fill('body'));
+  assert.deepEqual([c(['購入法定費用']), c(['購入法定費用', '自賠責保険料']), c(['工具・整備用品'], 'ドラレコ本体'), c(['タイヤ']), c(['整備', '部品代'])].includes('body'), false);
+});
