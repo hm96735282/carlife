@@ -119,7 +119,9 @@ export const vehicles = () => {
 export const vehicle = () => vehicles().find((v) => v.id === meta.vehicle) || vehicles()[0];
 export const pickVehicle = (id) => inOrder(() => save([], { vehicle: id }));
 export const fills = (vehicleId) => all('fill').filter((f) => f.vehicleId === vehicleId);
-export const services = (vehicleId) => all('service').filter((x) => x.vehicleId === vehicleId);
+// 乗り物の履歴に出す記録。共通の記録も含める。ownServices は、その乗り物だけの記録
+export const services = (vehicleId) => all('service').filter((x) => x.vehicleId === vehicleId || !x.vehicleId);
+export const ownServices = (vehicleId) => all('service').filter((x) => x.vehicleId === vehicleId);
 export const allServices = () => all('service');
 // 家計簿から取り込んだ支出のID → その記録が今もあるか。消した記録は false
 export const booked = () => {
