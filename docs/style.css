@@ -18,7 +18,7 @@ svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stro
 .hero .tiles{border-top:1px solid var(--line);margin-top:14px;padding-top:12px}
 .row{display:flex;align-items:center;gap:12px;width:100%;text-align:left;min-height:60px;padding:9px 0}.row+.row{border-top:1px solid var(--line)}
 .row .mid{flex:1}.row .t,.row .s{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.row .s,.row small{font-size:.83rem;color:var(--ink2);font-weight:400}
-.row .amt{text-align:right;font-weight:700;white-space:nowrap}.row small{display:block}.guess{color:var(--ink2);font-weight:400}.lap b{color:var(--ink);font-size:.95rem}.laps{padding-block:4px}.laps .amt b{font-size:1.25rem}#guess{padding:8px 0}#guess:empty{display:none}
+.row .amt{text-align:right;font-weight:700;white-space:nowrap}.row small{display:block}.guess{color:var(--ink2);font-weight:400}.lap b{white-space:nowrap;color:var(--ink);font-size:.95rem}.pair>span{display:block;margin:2px 0 6px;font-size:.92rem;color:var(--ink2)}.laps{padding-block:4px}.laps .amt b{font-size:1.25rem}#guess{padding:8px 0}#guess:empty{display:none}
 .day{display:flex;justify-content:space-between;padding:4px 4px 6px;font-weight:700;font-size:.92rem}.day .sub{font-weight:400}
 .seg{display:flex;background:var(--sunken);border-radius:11px;padding:3px;margin-bottom:14px}.seg button{flex:1;min-height:42px;border-radius:9px;font-size:.9rem;color:var(--ink2)}.seg button[aria-pressed=true]{background:var(--surface);color:var(--ink);font-weight:700}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:46px;padding:0 18px;border-radius:12px;background:var(--sunken);font-weight:600}.btn.pri{background:var(--accent);color:var(--on)}.btn.danger{color:var(--danger)}

@@ -69,8 +69,11 @@ export function guessOdo(x, services, fills) {
   return { odo: Math.min(hi.odo, Math.max(lo.odo, Math.round(odo / 10) * 10)), lo, hi };
 }
 
-// 前回の交換からの走行距離を出す種類
-export const LAPS = ['oil', 'tire'];
+// 前回の交換からの走行距離を出すもの。オイルフィルターは、オイル交換の記録のうち filter が true のもの。
+// filter は、交換したら true、していなければ false。分からなければ持たず、「していない」とは区別する
+export const LAPS = { oil: 'オイル交換', filter: 'オイルフィルター交換', tire: 'タイヤ交換' };
+const isLap = (key, x) => (key === 'filter' ? x.type === 'oil' && x.filter === true : x.type === key);
+export const noFilterInfo = (x) => x.type === 'oil' && typeof x.filter !== 'boolean';
 // 2つの距離の差。片方でも推測なら about とし、10 km単位に丸める。どちらかが不明か、差が負なら km は null
 const lap = (a, b) => {
   const about = !!(a?.guess || b?.guess),
@@ -82,22 +85,25 @@ const odoAt = (x, services, fills) => {
   const g = guessOdo(x, services, fills);
   return g && { odo: g.odo, guess: true };
 };
-// 同じ種類の、前の日の交換から何km走ったか。前の交換がなければ null。前の交換の距離が分からないとき、さらに前の交換とは比べない
-export function sinceLast(x, services, fills) {
-  const prev = LAPS.includes(x.type) && sortServices(services.filter((s) => s.type === x.type && s.date < x.date)).at(-1);
+// 前の日の交換から何km走ったか。前の交換がなければ null。前の交換の距離が分からないとき、さらに前の交換とは比べない。
+// gap は、フィルターを交換したか分からないオイル交換が、間に何件あるか（あれば、実際の交換はもっと後かもしれない）
+export function sinceLast(key, x, services, fills) {
+  const prev = isLap(key, x) && sortServices(services.filter((s) => isLap(key, s) && s.date < x.date)).at(-1);
   if (!prev) return null;
   // 同じ日に分けて付けた記録があれば、距離の入っているものを使う
-  const best = services.find((s) => s.type === x.type && s.date === prev.date && s.odo) || prev;
-  return { ...lap(odoAt(best, services, fills), odoAt(x, services, fills)), date: prev.date };
+  const best = services.find((s) => isLap(key, s) && s.date === prev.date && s.odo) || prev,
+    gap = key === 'filter' ? services.filter((s) => noFilterInfo(s) && s.date > prev.date && s.date < x.date).length : 0;
+  return { ...lap(odoAt(best, services, fills), odoAt(x, services, fills)), date: prev.date, gap };
 }
 // いちばん新しい交換から、いちばん新しい記録（給油と、距離のある整備）まで何km走ったか。at は、その記録の日付。交換のあとの記録がなければ空
-export function sinceNow(type, services, fills) {
-  const all = services.filter((s) => s.type === type),
+export function sinceNow(key, services, fills) {
+  const all = services.filter((s) => isLap(key, s)),
     date = sortServices(all).at(-1)?.date;
   if (!date) return null;
   const x = all.find((s) => s.date === date && s.odo) || all.find((s) => s.date === date),
-    now = [...fills, ...services].filter((m) => m.odo && m.date > date).sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.odo - b.odo)).at(-1);
-  return { ...lap(odoAt(x, services, fills), now), date, at: now?.date || '' };
+    now = [...fills, ...services].filter((m) => m.odo && m.date > date).sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.odo - b.odo)).at(-1),
+    gap = key === 'filter' ? services.filter((s) => noFilterInfo(s) && s.date > date).length : 0;
+  return { ...lap(odoAt(x, services, fills), now), date, at: now?.date || '', gap };
 }
 
 const md = (s) => `${+s.slice(5, 7)}/${+s.slice(8)}`,
@@ -121,6 +127,7 @@ export function parseService(f, services, fills, today) {
       until: hasUntil(f.type) ? f.until : '',
       place: f.place.trim(),
       memo: f.memo.trim(),
+      ...(f.type === 'oil' && typeof f.filter === 'boolean' && { filter: f.filter }),
       // 家計簿から取り込んだ記録は、直しても、元の支出との対応とカテゴリを残す
       ...(f.src && { src: f.src, cat: f.cat }),
     };

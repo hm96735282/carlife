@@ -2,7 +2,7 @@
 import { plan, readBook, suggest, toData } from './book.js';
 import { chart, periods } from './charts.js';
 import { before, byYear, digits, distances, economy, monthly, parseForm, summary, twinOf } from './fuel.js';
-import { COSTS, GROUPS, INSPECTS, LAPS, LEGAL, PAGES, SIDES, TYPES, canSelf, canShare, costKeys, daysTo, expiry, groupOf, guessOdo, noOdo, pageList, parseService, reshape, rest, sideOf, sinceLast, sinceNow, sortServices, total } from './service.js';
+import { COSTS, GROUPS, INSPECTS, LAPS, LEGAL, PAGES, SIDES, TYPES, canSelf, canShare, costKeys, daysTo, expiry, groupOf, guessOdo, noFilterInfo, noOdo, pageList, parseService, reshape, rest, sideOf, sinceLast, sinceNow, sortServices, total } from './service.js';
 import * as S from './store.js';
 
 const $ = (s) => document.querySelector(s),
@@ -45,6 +45,7 @@ const KIND = {
   wash: ['care', 'M5 20v-4l2-4.5h10l2 4.5v4zM8 16h.01M16 16h.01M8 5v2.5M12 3.5v4M16 5v2.5'],
   oil: ['fix', 'M12 3.5c3.8 4.4 6 7.3 6 10.3a6 6 0 0 1-12 0c0-3 2.2-5.9 6-10.3zM9.2 14a2.8 2.8 0 0 0 2.8 2.8'],
   tire: ['fix', 'M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0M8.5 12a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M12 3.5v5M12 15.5v5M3.5 12h5M15.5 12h5'],
+  filter: ['fix', 'M7 4h10v3H7zM6 7h12v11.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 18.5zM9.5 10.5v6M12 10.5v6M14.5 10.5v6'],
   parts: ['fix', 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.4-3.4a5.6 5.6 0 0 1-7.5 7.5l-6.7 6.7a2.1 2.1 0 0 1-3-3l6.7-6.7a5.6 5.6 0 0 1 7.5-7.5z'],
   goods: ['care', 'M6 8.5h12l1 11.5H5zM9 11V7a3 3 0 0 1 6 0v4'],
   inspect: ['law', 'M9 5H6v15.5h12V5h-3M9 3.5h6v3.5H9zM9 13.5l2.2 2.2 4-4'],
@@ -174,14 +175,25 @@ function kmOf(x) {
 const lapText = (l) => `${l.about ? '約' : ''}${n0(l.km)} km`;
 // オイル交換とタイヤ交換の行に添える、前回の交換からの走行距離
 function lapOf(x) {
-  const l = sinceLast(x, S.services(x.vehicleId), S.fills(x.vehicleId));
-  return l ? `<span class="s wrap lap num">${l.km === null ? '前回からの距離は不明' : `前回から <b>${lapText(l)}</b>`}</span>` : '';
+  const services = S.services(x.vehicleId),
+    fills = S.fills(x.vehicleId);
+  return Object.keys(LAPS).map((key) => {
+    const l = sinceLast(key, x, services, fills),
+      name = key === 'filter' ? 'フィルターは' : '前回から';
+    return l ? `<span class="s wrap lap num">${name}${l.km === null ? (key === 'filter' ? '距離不明' : 'の距離は不明') : ` <b>${lapText(l)}</b>`}${l.gap ? `<span class="nw">（間に未記入${l.gap}件）</span>` : ''}</span>` : '';
+  }).join('');
 }
 // いちばん新しい交換から、今までの走行距離
-function laps(types = LAPS) {
-  const v = S.vehicle().id,
-    rows = types.map((t) => [t, sinceNow(t, S.services(v), S.fills(v))]).filter(([, l]) => l);
-  return rows.length ? `<section class="card laps">${rows.map(([t, l]) => `<div class="row">${badge(t)}<span class="mid"><span class="item">${TYPES[t]}から</span><span class="s wrap num">${slash(l.date)}に交換</span></span><span class="amt num">${l.km === null ? `<small>${l.at ? '距離は不明' : '交換後の記録なし'}</small>` : `<b>${lapText(l)}</b><small>${md(l.at)}の記録まで</small>`}</span></div>`).join('')}</section>` : '';
+function laps(type = '') {
+  const services = S.services(S.vehicle().id),
+    fills = S.fills(S.vehicle().id),
+    line = (key, sub, amt) => `<div class="row">${badge(key)}<span class="mid"><span class="item">${key === 'filter' ? 'フィルター交換' : LAPS[key]}から</span><span class="s wrap num">${sub}</span></span><span class="amt num">${amt}</span></div>`,
+    rows = Object.keys(LAPS).filter((key) => !type || key === type || (key === 'filter' && type === 'oil')).map((key) => {
+      const l = sinceNow(key, services, fills);
+      if (l) return line(key, `${slash(l.date)}に交換${l.gap ? `<br>その後に、未記入のオイル交換${l.gap}件` : ''}`, l.km === null ? `<small>${l.at ? '距離は不明' : '交換後の記録なし'}</small>` : `<b>${lapText(l)}</b><small>${md(l.at)}の記録まで</small>`);
+      return key === 'filter' && services.some(noFilterInfo) ? line(key, 'オイル交換の記録を押して「交換した」を選ぶと、距離が出ます', '<small>記録なし</small>') : '';
+    }).join('');
+  return rows && `<section class="card laps">${rows}</section>`;
 }
 // 入力画面で、走行距離が空のあいだに出す説明
 function guessNote(f) {
@@ -192,7 +204,7 @@ function guessNote(f) {
   return `<b class="guess num">推測 約${n0(g.odo)} km</b><br>${g.lo === g.hi ? `同じ日の記録（${n0(g.lo.odo)} km）` : `${at(g.lo)}と${at(g.hi)}の間を、日数で割り振った値`}です。実際の距離を入れると、そちらに替わります。`;
 }
 function serviceRow(x, page) {
-  const line = (l) => l.filter(Boolean).map((t) => (/^満期/.test(t) ? `<span class="nw">${esc(t)}</span>` : esc(t))).join('・'),
+  const line = (l) => l.filter(Boolean).map((t) => (/^(満期|フィルター)/.test(t) ? `<span class="nw">${esc(t)}</span>` : esc(t))).join('・'),
     out = (name, l, more, amt) => `<button class="row" data-edit="${esc(x.id)}">${badge(x.type)}<span class="mid">${name}<span class="s wrap num">${line(l)}</span>${more}</span><span class="amt num">${amt}</span></button>`,
     head = (type, what) => `<span class="item"><b>${type}</b>${what ? `<span class="what">${esc(what)}</span>` : ''}</span>`;
   if (x.type === 'fuel') return out(head(LABEL.fuel, x.place), [md(x.date), `${n2(x.litres)}\u00a0L`, `${unit(x)}円/L`], '', yenOf(x.yen));
@@ -200,7 +212,7 @@ function serviceRow(x, page) {
     // 品名がなければ、メモの1行目で補う
     item = byItem(x.type) ? x.title || x.memo.split('\n')[0] : '',
     split = page === 'fix' || left === null ? [] : [...Object.keys(COSTS).filter((k) => x[k] !== null).map((k) => `${COSTS[k]} ${n0(x[k])}円`), ...(left ? [left > 0 ? `その他 ${n0(left)}円` : `値引きなど −${n0(-left)}円`] : [])],
-    sub = [md(x.date), !x.vehicleId && '共通', item && TYPES[x.type], x.type === 'unsorted' && x.cat, ['goods', 'parts'].includes(x.type) && !item && '品名なし', (item || x.title) && x.place, x.type === 'insure' && x.until && `満期\u00a0${slash(x.until)}`, page === 'fix' && canSelf(x.type) && x.by === 'self' && '自分で作業'];
+    sub = [md(x.date), !x.vehicleId && '共通', item && TYPES[x.type], x.type === 'unsorted' && x.cat, ['goods', 'parts'].includes(x.type) && !item && '品名なし', (item || x.title) && x.place, x.type === 'insure' && x.until && `満期\u00a0${slash(x.until)}`, page === 'fix' && canSelf(x.type) && x.by === 'self' && '自分で作業', x.type === 'oil' && (x.filter ? 'フィルターも交換' : page === 'fix' && noFilterInfo(x) && 'フィルターは未記入')];
   return out(
     item ? `<b class="item name">${esc(item)}</b>` : head(TYPES[x.type], x.title || x.place),
     sub,
@@ -270,7 +282,7 @@ const views = {
         none = hist === 'cost' ? fills.filter((f) => !f.yen).length + services.filter((x) => x.yen === null).length : 0;
       for (const x of list) if (!now || groupOf(x.type) === now) months.set(x.date.slice(0, 7), [...(months.get(x.date.slice(0, 7)) || []), x]);
       if (!list.length) return `${top}<section class="card empty"><p>${esc(S.vehicle().name)}の${PAGES[hist]}の記録はまだありません。</p><button class="btn pri" data-new style="margin-top:14px">最初の記録を入力</button></section>`;
-      return `${top}${hist === 'fix' ? due() : ''}${have.length > 1 ? `<div class="chips slide" role="group" aria-label="種類で絞る">${[['', 'すべて'], ...have.map((k) => [k, LABEL[k]])].map(([k, l]) => `<button class="chip" data-only="${k}" aria-pressed="${k === now}">${k && badge(k)}${l}</button>`).join('')}</div>` : ''}${hist === 'fix' && (!now || LAPS.includes(now)) ? laps(now ? [now] : LAPS) : ''}${now === 'unsorted' ? cats(list.filter((x) => x.type === now)) : ''}${none ? `<p class="sub gap">金額の入っていない記録が${none}件あります。合計には含みません。</p>` : ''}${hist === 'fix' && list.some((x) => guess(x)) ? '<p class="sub gap">「約」の距離は、前後の記録の日付から推測した値と、それを使って計算した値です。記録を押すと、実際の距離を入れられます。</p>' : ''}${[...months].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${hist === 'fix' ? `${a.length}件` : `${n0(a.reduce((s, x) => s + (x.yen || 0), 0))}円`}</span></div><section class="card" style="padding-block:4px">${a.map((x) => serviceRow(x, hist)).join('')}</section>`).join('')}`;
+      return `${top}${hist === 'fix' ? due() : ''}${have.length > 1 ? `<div class="chips slide" role="group" aria-label="種類で絞る">${[['', 'すべて'], ...have.map((k) => [k, LABEL[k]])].map(([k, l]) => `<button class="chip" data-only="${k}" aria-pressed="${k === now}">${k && badge(k)}${l}</button>`).join('')}</div>` : ''}${hist === 'fix' && (!now || Object.hasOwn(LAPS, now)) ? laps(now) : ''}${now === 'unsorted' ? cats(list.filter((x) => x.type === now)) : ''}${none ? `<p class="sub gap">金額の入っていない記録が${none}件あります。合計には含みません。</p>` : ''}${hist === 'fix' && list.some((x) => guess(x)) ? '<p class="sub gap">「約」の距離は、前後の記録の日付から推測した値と、それを使って計算した値です。記録を押すと、実際の距離を入れられます。</p>' : ''}${[...months].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${hist === 'fix' ? `${a.length}件` : `${n0(a.reduce((s, x) => s + (x.yen || 0), 0))}円`}</span></div><section class="card" style="padding-block:4px">${a.map((x) => serviceRow(x, hist)).join('')}</section>`).join('')}`;
     }
     const list = S.fills(S.vehicle().id),
       g = new Map();
@@ -440,7 +452,7 @@ const sheets = {
       `${SIDES[f.id ? sideOf(f.type) : f.side]}を${f.id ? '直す' : '入力'}`,
       `${recSeg(f)}${carSelect(f)}${chips}${
         f.type
-          ? `${kinds}${canSelf(f.type) ? segs('', '作業した人', 'by', f.by, [['shop', 'お店に依頼'], ['self', '自分で作業']]) : ''}
+          ? `${kinds}${canSelf(f.type) ? segs('', '作業した人', 'by', f.by, [['shop', 'お店に依頼'], ['self', '自分で作業']]) : ''}${f.type === 'oil' ? `<div class="pair"><span>オイルフィルター</span>${segs('', 'オイルフィルター', 'filter', typeof f.filter === 'boolean' ? String(f.filter) : '', [['true', '交換した'], ['false', '交換していない']])}</div>` : ''}
       <label class="f"><span>日付</span><input type="date" id="f-date" data-f="date" value="${esc(f.date)}" max="${today()}"></label>
       ${['inspect', 'insure'].includes(f.type) ? `<label class="f"><span>${f.type === 'insure' ? '満期日' : '次の満了日'}</span><input type="date" id="f-until" data-f="until" value="${esc(f.until)}"></label>` : ''}
       ${f.src ? `<p class="sub" style="padding:8px 0">家計簿のカテゴリ: ${esc(f.cat || 'なし')}</p>` : ''}
@@ -719,6 +731,12 @@ const acts = {
     reshape(form, { type: v });
     drawSheet();
     $(`[data-insp="${v}"]`).focus();
+  },
+  // 選んであるものをもう一度押すと、未記入に戻る
+  filter: (v) => {
+    form.filter = String(form.filter) === v ? undefined : v === 'true';
+    drawSheet();
+    $(`[data-filter="${v}"]`).focus();
   },
   by: (v) => {
     reshape(form, { by: v });
