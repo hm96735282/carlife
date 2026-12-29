@@ -1,0 +1,105 @@
+// 燃費の計算と、入力の確かめ方。画面や保存に依存しない
+export const sortFills = (a) => [...a].sort((x, y) => (x.date !== y.date ? (x.date < y.date ? -1 : 1) : x.odo - y.odo || (x.id < y.id ? -1 : 1)));
+
+// 満タン法: 前回の満タンから今回の満タンまでの距離 ÷ その間に入れた量（今回分を含む）。
+// 満タンでない給油は次の満タンに合算し、記録漏れや距離の食い違いをはさむ区間は計算しない。list は1台分
+export function economy(list) {
+  let from = null,
+    litres = 0,
+    yen = 0,
+    prev = null;
+  return sortFills(list).map((f) => {
+    const wrong = !!prev && f.odo <= prev.odo,
+      r = { ...f, dist: prev && !f.missed && !wrong ? f.odo - prev.odo : null, kmL: null, wrong };
+    if (f.missed || wrong) from = null;
+    litres += f.litres;
+    yen += f.yen;
+    if (f.full) {
+      if (from) Object.assign(r, { span: f.odo - from.odo, used: litres, cost: yen, kmL: (f.odo - from.odo) / litres });
+      from = f;
+      litres = 0;
+      yen = 0;
+    }
+    prev = f;
+    return r;
+  });
+}
+
+// 期間の集計。平均燃費は、区間ごとの燃費の平均ではなく、距離の合計 ÷ 量の合計
+export function summary(rows, since = '') {
+  const inR = rows.filter((r) => r.date >= since),
+    ok = inR.filter((r) => r.kmL),
+    sum = (a, k) => a.reduce((t, r) => t + (r[k] || 0), 0),
+    span = sum(ok, 'span');
+  return {
+    rows: inR,
+    ok,
+    avg: span ? span / sum(ok, 'used') : null,
+    perKm: span ? sum(ok, 'cost') / span : null,
+    dist: sum(inR, 'dist'),
+    yen: sum(inR, 'yen'),
+    litres: sum(inR, 'litres'),
+  };
+}
+
+// 同じ車の、同じ日・同じ金額・同じ量の記録。二重に入れたかもしれないもの
+export const twinOf = (list, f) => list.find((x) => x.id !== f.id && x.date === f.date && x.yen === f.yen && x.litres === f.litres);
+
+export const digits = (s) => s.normalize('NFKC').replace(/[^\d.]/g, '');
+const KEYS = ['litres', 'unit', 'yen'],
+  round = { litres: 2, unit: 1, yen: 0 };
+// 給油量・単価・金額は、2つ入れると残りの1つを計算する。自分で入れた給油量は書き換えない
+export function third(f, k) {
+  f.used = [...f.used.filter((x) => x !== k), k].slice(-2);
+  if (f.auto === k) f.auto = null;
+  if (f.used.length < 2) return;
+  let t = KEYS.find((x) => !f.used.includes(x));
+  if (t === 'litres' && f.litres !== '' && f.auto !== 'litres') {
+    t = k === 'yen' ? 'unit' : 'yen';
+    f.used = ['litres', k];
+  }
+  const a = +f.litres,
+    b = +f.unit,
+    c = +f.yen,
+    v = t === 'yen' ? a * b : t === 'unit' ? c / a : c / b,
+    p = 10 ** round[t];
+  f[t] = v > 0 && Number.isFinite(v) ? String(Math.round(v * p) / p) : '';
+  f.auto = t;
+}
+
+// 前の記録。「前回からの距離」の起点にする
+export function before(list, f) {
+  const s = sortFills(list),
+    i = s.findIndex((x) => x.id === f.id);
+  if (i >= 0 && s[i].date === f.date) return s[i - 1];
+  return s.filter((x) => x.id !== f.id && x.date <= f.date).at(-1);
+}
+const md = (s) => `${+s.slice(5, 7)}/${+s.slice(8)}`,
+  km = (v) => v.toLocaleString('ja-JP');
+// 入力画面の内容（文字）を記録の形にし、おかしな所があれば err に書く
+export function parseForm(f, list, today) {
+  const others = sortFills(list.filter((x) => x.id !== f.id)),
+    base = f.mode === 'trip' ? before(list, f)?.odo : 0,
+    odo = Math.round(((base ?? 0) + Number(f.km)) * 10) / 10,
+    lo = others.filter((x) => x.date < f.date).at(-1),
+    hi = others.find((x) => x.date > f.date);
+  const data = {
+    vehicleId: f.vehicleId,
+    date: f.date,
+    odo,
+    litres: Math.round(Number(f.litres) * 100) / 100,
+    yen: Math.round(Number(f.yen)),
+    full: !!f.full,
+    missed: !!f.missed,
+    place: f.place.trim(),
+    memo: f.memo.trim(),
+  };
+  let err = '';
+  if (!f.date) err = '日付を入れてください';
+  else if (f.date > today) err = '未来の日付になっています';
+  else if (f.mode === 'trip' && base === undefined) err = 'これより前の記録がないため、総走行距離で入れてください';
+  else if (f.km !== '' && lo && odo <= lo.odo) err = `前回（${md(lo.date)}）の${km(lo.odo)} kmより大きい値にしてください`;
+  else if (f.km !== '' && hi && odo >= hi.odo) err = `次の記録（${md(hi.date)}）の${km(hi.odo)} kmより小さい値にしてください`;
+  else if (f.km !== '' && others.some((x) => x.date === f.date && x.odo === odo)) err = '同じ日に、同じ総走行距離の記録があります';
+  return { data, err, ok: !err && Number(f.km) > 0 && data.litres > 0 && data.yen > 0 };
+}
