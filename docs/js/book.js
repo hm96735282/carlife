@@ -50,7 +50,7 @@ export function readBook(text) {
   } catch {
     // 下の確認で知らせる
   }
-  if (j?.app === 'carlife') throw new Error('これは給油記録アプリのファイルです。「ファイルを読み込む」で選んでください');
+  if (j?.app === 'carlife') throw new Error('これはカーライフのファイルです。「ファイルを読み込む」で選んでください');
   if (j?.app !== 'kakeibo' || !Array.isArray(j.records)) throw new Error('家計簿アプリで書き出したファイルではありません');
   const live = j.records.filter((r) => r && typeof r.id === 'string' && !r.deleted && r.data && typeof r.data === 'object'),
     { tags, path } = readTags(live),
