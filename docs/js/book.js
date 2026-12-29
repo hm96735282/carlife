@@ -120,7 +120,7 @@ const COST = [
   ['insurance', /自賠責/],
   ['stamp', /検査手数料|印紙/],
   ['parts', /部品/],
-  ['labor', /工賃/],
+  ['labor', /工賃|^点検・車検$/], // 「点検・車検」は、家計簿の分類の更新で作る、基本料だけのカテゴリ
 ];
 // type は種類。guess は品目やメモからの推定、weak は手がかりがなく仮に決めたもの。cost は金額の内訳のどれに当たるか
 export function classify(t) {
@@ -134,12 +134,16 @@ export function classify(t) {
   if (names.some((n) => BODY.test(n))) return { type: 'body', cost: null };
   if (!bought && t.marks.includes('車検')) return { type: 'inspect', cost };
   const own = names.map(hit).find(Boolean);
+  // 「点検・車検」のカテゴリで、車検の印がなければ、品目とメモから読む
+  if (own === 'inspect' && names.some((n) => /点検/.test(n))) return { type: [t.item, t.memo].map((s) => checkOf(norm(s))).find((k) => k && k !== 'check') || 'inspect', cost };
   // カテゴリが「点検」だけなら、12か月か24か月かは品目とメモから読む
   if (own === 'check') return { type: [t.item, t.memo].map((s) => checkOf(norm(s))).find((k) => k && k !== 'check') || 'check', cost };
   if (own && !bought) return { type: own, cost };
   // 車検以外で払った保険。購入時の自賠責保険料もここに入れる
   if (/保険/.test(all)) return { type: 'insure', cost: null };
   if ((!names.length || bought) && BODY.test(norm(t.item))) return { type: 'body', cost: null, guess: true };
+  // 登録・車庫証明手数料とリサイクル料金は、本体代に含める（本人の決定）
+  if (bought && names.some((n) => /登録|車庫証明|リサイクル/.test(n))) return { type: 'body', cost: null };
   if (bought) return { type: 'unsorted', cost };
   const way = names.map(road).find(Boolean);
   if (way) return { type: way, cost };
@@ -238,11 +242,14 @@ export const suggest = (cat) => {
   const { type } = classify({ names: cat.split(' › '), marks: [], item: '', memo: '' });
   return type === 'unsorted' ? '' : type;
 };
+// 家計簿の分類の更新で1件の支出を分けたとき、足した支出のIDは「元のID~car-分け方」にする。元の支出を取り込み済みなら、分けた分も取り込み済みとみなす
+export const SPLIT = '~car-';
+const bookedAs = (booked, id) => booked.get(id) ?? booked.get(id.split(SPLIT)[0]);
 // 取り込む記録の案を作る。画面で選び直すたびに、最初から作り直す
 //   services: 今ある整備の記録（すべての乗り物）、booked: 前に取り込んだ支出のID → 今もあるか（true）、消したか（false）
 //   pick: 記録ごとの選び直し { type, vehicleId, use }、cut: まとめずに分ける記録のID
 export function plan(book, vehicles, services, booked, pick = {}, cut = new Set()) {
-  const fresh = book.list.filter((t) => !booked.get(t.id)).map((t) => ({ ...t, ...classify(t), vehicleId: vehicleOf(t, vehicles) })),
+  const fresh = book.list.filter((t) => !bookedAs(booked, t.id)).map((t) => ({ ...t, ...classify(t), vehicleId: vehicleOf(t, vehicles) })),
     hand = services.filter((x) => !x.src),
     used = new Set();
   const groups = gather(fresh).flatMap((g) => {
@@ -269,7 +276,7 @@ export function plan(book, vehicles, services, booked, pick = {}, cut = new Set(
       place: uniq(g.map((t) => t.place))[0] || '',
       memo: uniq(g.map((t) => t.memo)).join('\n').slice(0, 2000),
       cat: uniq(g.map((t) => t.names.join(' › '))).join('、').slice(0, 200),
-      gone: g.some((t) => booked.has(t.id)),
+      gone: g.some((t) => bookedAs(booked, t.id) !== undefined),
       twin: null,
       near: false,
     };
