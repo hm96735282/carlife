@@ -1,16 +1,19 @@
 // 書き出しファイルの形と、統合のしかた。画面や保存に依存しない
+import { DOCS, FIELDS, maxOf } from './paper.js';
 import { COSTS, TYPES, canShare } from './service.js';
 
 // 版2から、金額が分からない給油（yen が0）を持てる。版3から、整備と車検の記録を持てる。
 // 版4から、点検・保険・未分類の種類と、家計簿から取り込んだ記録（src と cat）を持てる。版5から、駐車場と高速料金の種類を持てる。
 // 版6から、免許・講習の種類と、乗り物を決めない共通の記録（vehicleId が空）を持てる。
 // 版7から、オイル交換に、フィルターを交換したかどうか（filter）を持てる。
+// 版8から、車検証などの情報（paper）を持てる。
 // 必要な版だけを書くので、古いアプリは、読めないファイルのときだけ更新を案内する
-export const VERSION = 7;
+export const VERSION = 8;
 const text = (v, n) => typeof v === 'string' && v.length <= n;
 const day = (s) => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 const pos = (v) => Number.isFinite(v) && v > 0;
 const cost = (v) => v === null || (Number.isSafeInteger(v) && v >= 0);
+const field = (f, v) => (f.as === 'date' ? day(v) : f.as === 'month' ? text(v, 7) && /^\d{4}(-(0[1-9]|1[0-2]))?$/.test(v) : text(v, maxOf(f)));
 const CHECK = {
   vehicle: (d) => text(d.name, 40) && d.name.trim() !== '' && ['car', 'bike'].includes(d.type) && Number.isFinite(d.order),
   fill: (d) =>
@@ -19,6 +22,7 @@ const CHECK = {
     text(d.vehicleId, 200) && Object.hasOwn(TYPES, d.type) && day(d.date) && ['shop', 'self'].includes(d.by) && text(d.title, 200) && (d.odo === null || pos(d.odo)) && cost(d.yen) && Object.keys(COSTS).every((k) => cost(d[k])) && (d.until === '' || day(d.until)) && text(d.place, 200) && text(d.memo, 2000) &&
     (d.filter === undefined || (d.type === 'oil' && typeof d.filter === 'boolean')) &&
     (d.src === undefined || (Array.isArray(d.src) && d.src.length > 0 && d.src.every((x) => text(x, 200)) && text(d.cat, 200))),
+  paper: (d) => text(d.vehicleId, 200) && Object.hasOwn(DOCS, d.doc) && Object.entries(d).every(([k, v]) => ['vehicleId', 'doc'].includes(k) || (Object.hasOwn(FIELDS, k) && field(FIELDS[k], v))),
 };
 const v7 = ({ kind, data: d }) => kind === 'service' && d.filter !== undefined;
 const v6 = ({ kind, data: d }) => kind === 'service' && d.type === 'license';
@@ -27,7 +31,7 @@ const v4 = ({ kind, data: d }) => kind === 'service' && (!!d.src || ['check12', 
 const strip = ({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted });
 
 export const packRecords = (records, createdAt = Date.now()) =>
-  JSON.stringify({ app: 'carlife', version: records.some(v7) ? 7 : records.some(v6) ? 6 : records.some(v5) ? 5 : records.some(v4) ? 4 : records.some((r) => r.kind === 'service') ? 3 : records.some((r) => r.kind === 'fill' && r.data.yen === 0) ? 2 : 1, createdAt, records: records.map(strip) });
+  JSON.stringify({ app: 'carlife', version: records.some((r) => r.kind === 'paper') ? 8 : records.some(v7) ? 7 : records.some(v6) ? 6 : records.some(v5) ? 5 : records.some(v4) ? 4 : records.some((r) => r.kind === 'service') ? 3 : records.some((r) => r.kind === 'fill' && r.data.yen === 0) ? 2 : 1, createdAt, records: records.map(strip) });
 
 export function unpackRecords(s) {
   let j = null;
