@@ -421,7 +421,7 @@ function draw() {
   stale = false;
   const r = route(),
     a = (k, i, l) => `<a href="#${k}" ${k === (r === 'paper' ? 'home' : r) ? 'aria-current="page"' : ''}>${icon(i)}${l}</a>`;
-  $('#nav').innerHTML = `<span class="brand">給油記録</span>${a('home', 'home', 'ホーム')}${a('history', 'list', '履歴')}<button class="add" data-new>${icon('plus')}入力</button>${a('analysis', 'chart', '分析')}${a('settings', 'gear', '設定')}`;
+  $('#nav').innerHTML = `<span class="brand">カーライフ</span>${a('home', 'home', 'ホーム')}${a('history', 'list', '履歴')}<button class="add" data-new>${icon('plus')}入力</button>${a('analysis', 'chart', '分析')}${a('settings', 'gear', '設定')}`;
   charts.length = 0;
   $('#tip').classList.remove('on');
   $('#main').innerHTML = views[r]();

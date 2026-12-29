@@ -39,7 +39,7 @@ test('以前の形と、まとめたり消したりしたカテゴリも読む',
   const u = read([tx('1', D, 5, 'u1'), tx('2', D, 5, 'u2')], [...tags, tag('u1', '手洗い', null, { into: ['wash'] }), tag('u2', '細かい部品', 'part', { into: [] })]).list; assert.deepEqual(u.map((x) => x.names), [['洗車'], ['整備', '部品代']]);
   assert.equal(read([tx('1', D, 5, 'x')], [tag('x', 'x', 'y'), tag('y', 'y', 'x')]).list.length, 0); assert.deepEqual(read([tx('1', D, 5, 'tax', { off: ['m08'] })]).list[0].marks, []);
 });
-test('ほかのファイルは断る', () => { assert.throws(() => readBook('{}'), /家計簿/); assert.throws(() => readBook('{"app":"carlife","records":[]}'), /給油記録アプリ/); });
+test('ほかのファイルは断る', () => { assert.throws(() => readBook('{}'), /家計簿/); assert.throws(() => readBook('{"app":"carlife","records":[]}'), /カーライフ/); });
 test('駐車場は、手で入れた同じ日の記録とだけ重なりを調べる', () => { const u = (date) => go([tx('1', D, 500, ['park', 'm03'])], { services: [{ id: 'h', vehicleId: 'c', type: 'park', date, yen: 500, title: '' }] }).rows[0].use; assert.deepEqual([u(D), u('2026-05-02')], [false, true]); });
 test('未分類のカテゴリから、付け替える種類の案を出す', () => assert.deepEqual(['駐車場', '高速料金', '任意保険', '免許・教習', 'カテゴリなし', '税金 › 自動車税'].map(suggest), ['park', 'toll', 'insure', 'license', '', 'cartax']));
 test('免許・講習は「共通」にし、乗り物を選ばなくても取り込める。ほかの種類に変えたら乗り物を求める', () => { const r = [tx('1', D, 3000, ['lic', 'm03'])], u = (o) => { const p = go(r, { pick: { 'book-1': o } }); return [p.ready.length, p.noCar.length, p.rows[0].vehicleId]; }; assert.deepEqual(u({}), [1, 0, '']); assert.deepEqual(u({ vehicleId: 'b' }), [1, 0, 'b']); assert.deepEqual(u({ type: 'other', vehicleId: '' }), [0, 1, '']); });
