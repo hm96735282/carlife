@@ -175,4 +175,9 @@ export function readPack(s) {
     gone: goneRecords(p.records, recs).map(({ id, kind, data }) => ({ id, kind, data })),
   };
 }
-export const applyPack = (rows) => inOrder(() => save(newer(rows, recs).map((r) => ({ ...r, dirty: 0 }))));
+export const applyPack = (rows) => inOrder(() => {
+  const add = newer(rows, recs).map((r) => ({ ...r, dirty: 0 })),
+    ids = new Set(add.map((r) => r.id));
+  // 未保存の変更がファイルの内容に置き換わって残らなければ、未保存の期間も数え直す
+  return save(add, [...recs.values()].some((r) => r.dirty && !ids.has(r.id)) ? {} : { dirtySince: null });
+});

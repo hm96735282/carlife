@@ -160,6 +160,9 @@ const header = (page) => {
     arrow = (n, d, l) => (many ? `<button data-step="${n}" aria-label="${l}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg></button>` : '<span></span>');
   return `<div class="top">${arrow(-1, 'M15 5l-7 7 7 7', '前の乗り物')}<button class="name" data-cars aria-haspopup="dialog"><h1><span>${esc(S.vehicle().name)}</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></h1><small>${page}</small></button>${arrow(1, 'M9 5l7 7-7 7', '次の乗り物')}</div>`;
 };
+// 右上のボタン。書き出していない変更があれば、押すとそのまま書き出す。なければ設定を開く
+const syncPill = () =>
+  `<div class="bar">${S.dirty() ? `<button class="sync ${phone ? 'pending' : 'save'}" data-export aria-label="未保存の変更あり。押すとファイルに保存します">未保存の変更あり</button>` : `<button class="sync" data-go="settings">${S.info().savedAt ? '保存済み' : '未保存なし'}</button>`}</div>`;
 const eco = (ok) => ok.map((r) => ({ v: r.kmL, l: md(r.date), t: slash(r.date) }));
 function row(r, all) {
   const why = r.wrong ? '距離を確認' : r.missed ? '記録漏れあり' : !r.full ? '次の満タンに合算' : '計算の起点';
@@ -426,7 +429,7 @@ function draw() {
   $('#nav').innerHTML = `<span class="brand">カーライフ</span>${a('home', 'home', 'ホーム')}${a('history', 'list', '履歴')}<button class="add" data-new>${icon('plus')}入力</button>${a('analysis', 'chart', '分析')}${a('settings', 'gear', '設定')}`;
   charts.length = 0;
   $('#tip').classList.remove('on');
-  $('#main').innerHTML = views[r]();
+  $('#main').innerHTML = syncPill() + views[r]();
   drawnOn = today();
   paint();
 }
@@ -899,7 +902,9 @@ const acts = {
     open(x ? editService(x) : editFill(S.fills(v).find((y) => y.id === id)));
   },
   go: (v) => {
-    [location.hash, hist] = v.split(':');
+    const [page, kind] = v.split(':');
+    location.hash = page;
+    if (kind) hist = kind;
     only = '';
   },
   hist: (v) => {
