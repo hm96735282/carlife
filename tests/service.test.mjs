@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { packRecords, unpackRecords } from '../docs/js/pack.js';
-import { expiry, pageList, parseService, reshape, rest, total } from '../docs/js/service.js';
+import { expiry, guessOdo, pageList, parseService, reshape, rest, sinceLast, sinceNow, total } from '../docs/js/service.js';
 const form = (o) => ({ id: null, vehicleId: 'v', type: 'oil', by: 'shop', date: '2026-02-01', title: '', km: '', yen: '', insurance: '', tax: '', stamp: '', parts: '', labor: '', auto: true, until: '', place: '', memo: '', ...o });
 const p = (o, s = [], f = []) => parseService(form(o), s, f, '2026-12-31');
 test('内訳を入れると合計が出る', () => { const f = form({ parts: '5000', labor: '1800' }); total(f); assert.equal(f.yen, '6800'); assert.equal(rest(p(f).data), 0); assert.equal(p({ parts: '500' }).data.yen, 500); });
@@ -23,4 +23,21 @@ test('共通の記録は免許・講習だけに許し、書き出しは版6に�
 test('整備と費用のページ。金額のある整備と給油は費用にも出し、金額のない整備は整備だけに出す', () => {
   const x = (id, type, yen) => ({ id, type, yen, date: '2026-01-01' }), list = [x('a', 'oil', 5000), x('b', 'wash', null), x('c', 'wash', 0), x('d', 'park', null), x('e', 'goods', 300)], fills = [x('f', undefined, 4000), x('g', undefined, 0)], ids = (k) => pageList(k, list, fills).map((y) => y.id).join('');
   assert.deepEqual([ids('fix'), ids('cost')], ['abc', 'adef']); assert.equal(pageList('cost', [], fills)[0].type, 'fuel');
+});
+test('走行距離のない整備は、前後の記録の間を日数で按分して推測する', () => {
+  const f = [{ id: 'a', date: '2026-01-01', odo: 1000 }, { id: 'b', date: '2026-01-11', odo: 2004 }], x = (date, o) => ({ id: 'x', type: 'wash', date, odo: null, ...o }), g = (y, s = [], l = f) => guessOdo(y, s, l)?.odo ?? null;
+  assert.equal(g(x('2026-01-06')), 1500); assert.equal(g(x('2026-01-11')), 2004); assert.equal(g(x('2026-01-06'), [{ id: 's', date: '2026-01-05', odo: 1100 }]), 1250);
+  // 前後がそろわない、実際の値がある、整備ではない、自分自身
+  assert.deepEqual([g(x('2025-12-31')), g(x('2026-01-12')), g(x('2026-01-06', { odo: 1234 })), g(x('2026-01-06', { type: 'goods' })), g(x('2026-01-06'), [], [])], [null, null, null, null, null]); assert.equal(g(x('2026-01-06'), [x('2026-01-06', { odo: 9 })]), 1500);
+  // 丸めても前後の外に出ない。書き間違いの大きい値は、前の日の推測に使わず、後の日は推測しない
+  assert.equal(g(x('2026-01-02'), [], [{ date: '2026-01-01', odo: 1006 }, { date: '2026-01-03', odo: 1008 }]), 1008);
+  const bad = [...f, { id: 'c', date: '2026-01-04', odo: 99999 }]; assert.equal(g(x('2026-01-03'), [], bad), 1200); assert.equal(g(x('2026-01-06'), [], bad), null);
+});
+test('前回の交換からの走行距離。推測を使った差には印を付け、分からない差は出さない', () => {
+  const x = (id, date, odo, type = 'oil') => ({ id, type, date, odo }), f = [{ id: 'f', date: '2026-01-01', odo: 1000 }, { id: 'g', date: '2026-03-01', odo: 5003 }], a = x('a', '2026-01-01', 1000), b = x('b', '2026-02-01', 3005), t = x('t', '2026-01-20', 2000, 'tire');
+  assert.deepEqual(sinceLast(b, [a, b, t], f), { km: 2005, about: false, date: '2026-01-01' }); assert.equal(sinceLast(a, [a, b, t], f), null); assert.equal(sinceLast(t, [a, b, t], f), null); assert.equal(sinceLast(x('w', '2026-02-01', 1, 'wash'), [x('v', '2026-01-01', 1, 'wash')], f), null);
+  assert.deepEqual(sinceNow('oil', [a, b, t], f), { km: 1998, about: false, date: '2026-02-01', at: '2026-03-01' }); assert.equal(sinceNow('tire', [a, b], f), null); assert.deepEqual(sinceNow('oil', [a, b], []), { km: null, about: false, date: '2026-02-01', at: '' });
+  const c = x('c', '2026-02-01', null); const l = sinceLast(c, [a, c], f); assert.equal(l.about, true); assert.equal(l.km, 2100); assert.equal(sinceNow('oil', [a, c], f).about, true);
+  // 前の交換の距離が不明なら、さらに前とは比べない。同じ日の記録どうしは比べない
+  const o = x('o', '2025-12-01', null), z = x('z', '2025-11-01', 500); assert.equal(sinceLast(a, [z, o, a], [f[0], f[1]]).about, true); assert.equal(sinceLast(a, [o, a], f).km, null); assert.equal(sinceLast(x('a2', '2026-01-01', 1000), [a], f), null);
 });

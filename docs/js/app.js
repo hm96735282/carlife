@@ -2,7 +2,7 @@
 import { plan, readBook, suggest, toData } from './book.js';
 import { chart, periods } from './charts.js';
 import { before, byYear, digits, distances, economy, monthly, parseForm, summary, twinOf } from './fuel.js';
-import { COSTS, GROUPS, INSPECTS, LEGAL, PAGES, SIDES, TYPES, canSelf, canShare, costKeys, daysTo, expiry, groupOf, noOdo, pageList, parseService, reshape, rest, sideOf, sortServices, total } from './service.js';
+import { COSTS, GROUPS, INSPECTS, LAPS, LEGAL, PAGES, SIDES, TYPES, canSelf, canShare, costKeys, daysTo, expiry, groupOf, guessOdo, noOdo, pageList, parseService, reshape, rest, sideOf, sinceLast, sinceNow, sortServices, total } from './service.js';
 import * as S from './store.js';
 
 const $ = (s) => document.querySelector(s),
@@ -165,6 +165,32 @@ const yenOf = (v) => (v === null ? '金額なし' : `${n0(v)}円`);
 // 何を買ったか、何を交換したかが大事な種類。一覧では、種類の名前より品名を大きく出す
 const byItem = (type) => ['goods', 'parts', 'other', 'unsorted'].includes(type);
 // page は出す場所。整備（fix）では走行距離を、費用（cost）では金額と内訳を見せる
+const guess = (x) => guessOdo(x, S.services(x.vehicleId), S.fills(x.vehicleId));
+function kmOf(x) {
+  if (x.odo) return `${n0(x.odo)} km`;
+  const g = guess(x);
+  return g ? `<span class="guess">約${n0(g.odo)} km<small>推測</small></span>` : '<span class="sub">– km</span>';
+}
+const lapText = (l) => `${l.about ? '約' : ''}${n0(l.km)} km`;
+// オイル交換とタイヤ交換の行に添える、前回の交換からの走行距離
+function lapOf(x) {
+  const l = sinceLast(x, S.services(x.vehicleId), S.fills(x.vehicleId));
+  return l ? `<span class="s wrap lap num">${l.km === null ? '前回からの距離は不明' : `前回から <b>${lapText(l)}</b>`}</span>` : '';
+}
+// いちばん新しい交換から、今までの走行距離
+function laps(types = LAPS) {
+  const v = S.vehicle().id,
+    rows = types.map((t) => [t, sinceNow(t, S.services(v), S.fills(v))]).filter(([, l]) => l);
+  return rows.length ? `<section class="card laps">${rows.map(([t, l]) => `<div class="row">${badge(t)}<span class="mid"><span class="item">${TYPES[t]}から</span><span class="s wrap num">${slash(l.date)}に交換</span></span><span class="amt num">${l.km === null ? `<small>${l.at ? '距離は不明' : '交換後の記録なし'}</small>` : `<b>${lapText(l)}</b><small>${md(l.at)}の記録まで</small>`}</span></div>`).join('')}</section>` : '';
+}
+// 入力画面で、走行距離が空のあいだに出す説明
+function guessNote(f) {
+  if (f.km !== '' || !f.date || sideOf(f.type) !== 'fix') return '';
+  const g = guess({ ...f, odo: null });
+  if (!g) return f.date > (S.fills(f.vehicleId).map((x) => x.date).sort().at(-1) || '9') ? '空欄のままでも、次の給油を記録すると、距離を推測して出します。' : 'この日の前後の記録がそろわないため、距離は推測できません。';
+  const at = (m) => `${slash(m.date)}の${n0(m.odo)} km`;
+  return `<b class="guess num">推測 約${n0(g.odo)} km</b><br>${g.lo === g.hi ? `同じ日の記録（${n0(g.lo.odo)} km）` : `${at(g.lo)}と${at(g.hi)}の間を、日数で割り振った値`}です。実際の距離を入れると、そちらに替わります。`;
+}
 function serviceRow(x, page) {
   const line = (l) => l.filter(Boolean).map((t) => (/^満期/.test(t) ? `<span class="nw">${esc(t)}</span>` : esc(t))).join('・'),
     out = (name, l, more, amt) => `<button class="row" data-edit="${esc(x.id)}">${badge(x.type)}<span class="mid">${name}<span class="s wrap num">${line(l)}</span>${more}</span><span class="amt num">${amt}</span></button>`,
@@ -178,8 +204,8 @@ function serviceRow(x, page) {
   return out(
     item ? `<b class="item name">${esc(item)}</b>` : head(TYPES[x.type], x.title || x.place),
     sub,
-    split.length ? `<span class="s wrap num">${split.map((t, i) => `<span class="nw">${t}${i < split.length - 1 ? '・' : ''}</span>`).join('<wbr>')}</span>` : '',
-    page === 'cost' ? yenOf(x.yen) : x.odo ? `${n0(x.odo)} km` : '<span class="sub">– km</span>',
+    split.length ? `<span class="s wrap num">${split.map((t, i) => `<span class="nw">${t}${i < split.length - 1 ? '・' : ''}</span>`).join('<wbr>')}</span>` : page === 'fix' ? lapOf(x) : '',
+    page === 'cost' ? yenOf(x.yen) : kmOf(x),
   );
 }
 // 車検の満了日。車検を記録していない乗り物には出さない
@@ -201,7 +227,7 @@ function cats(list) {
 const recent = () => {
   const all = sortServices(S.services(S.vehicle().id));
   // 給油と整備は別の欄に出ているので、費用は、そのほかのものだけを出す
-  return Object.entries(SIDES).map(([k, l]) => {
+  return laps() + Object.entries(SIDES).map(([k, l]) => {
     const list = all.filter((x) => sideOf(x.type) === k);
     return list.length ? `<section class="card"><header><h2>${k === 'fix' ? `最近の${l}` : l}</h2><button class="link" data-go="history:${k}">すべて見る</button></header>${list.slice(-3).reverse().map((x) => serviceRow(x, k)).join('')}</section>` : '';
   }).join('');
@@ -244,7 +270,7 @@ const views = {
         none = hist === 'cost' ? fills.filter((f) => !f.yen).length + services.filter((x) => x.yen === null).length : 0;
       for (const x of list) if (!now || groupOf(x.type) === now) months.set(x.date.slice(0, 7), [...(months.get(x.date.slice(0, 7)) || []), x]);
       if (!list.length) return `${top}<section class="card empty"><p>${esc(S.vehicle().name)}の${PAGES[hist]}の記録はまだありません。</p><button class="btn pri" data-new style="margin-top:14px">最初の記録を入力</button></section>`;
-      return `${top}${hist === 'fix' ? due() : ''}${have.length > 1 ? `<div class="chips slide" role="group" aria-label="種類で絞る">${[['', 'すべて'], ...have.map((k) => [k, LABEL[k]])].map(([k, l]) => `<button class="chip" data-only="${k}" aria-pressed="${k === now}">${k && badge(k)}${l}</button>`).join('')}</div>` : ''}${now === 'unsorted' ? cats(list.filter((x) => x.type === now)) : ''}${none ? `<p class="sub gap">金額の入っていない記録が${none}件あります。合計には含みません。</p>` : ''}${[...months].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${hist === 'fix' ? `${a.length}件` : `${n0(a.reduce((s, x) => s + (x.yen || 0), 0))}円`}</span></div><section class="card" style="padding-block:4px">${a.map((x) => serviceRow(x, hist)).join('')}</section>`).join('')}`;
+      return `${top}${hist === 'fix' ? due() : ''}${have.length > 1 ? `<div class="chips slide" role="group" aria-label="種類で絞る">${[['', 'すべて'], ...have.map((k) => [k, LABEL[k]])].map(([k, l]) => `<button class="chip" data-only="${k}" aria-pressed="${k === now}">${k && badge(k)}${l}</button>`).join('')}</div>` : ''}${hist === 'fix' && (!now || LAPS.includes(now)) ? laps(now ? [now] : LAPS) : ''}${now === 'unsorted' ? cats(list.filter((x) => x.type === now)) : ''}${none ? `<p class="sub gap">金額の入っていない記録が${none}件あります。合計には含みません。</p>` : ''}${hist === 'fix' && list.some((x) => guess(x)) ? '<p class="sub gap">「約」の距離は、前後の記録の日付から推測した値と、それを使って計算した値です。記録を押すと、実際の距離を入れられます。</p>' : ''}${[...months].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${hist === 'fix' ? `${a.length}件` : `${n0(a.reduce((s, x) => s + (x.yen || 0), 0))}円`}</span></div><section class="card" style="padding-block:4px">${a.map((x) => serviceRow(x, hist)).join('')}</section>`).join('')}`;
     }
     const list = S.fills(S.vehicle().id),
       g = new Map();
@@ -419,7 +445,7 @@ const sheets = {
       ${['inspect', 'insure'].includes(f.type) ? `<label class="f"><span>${f.type === 'insure' ? '満期日' : '次の満了日'}</span><input type="date" id="f-until" data-f="until" value="${esc(f.until)}"></label>` : ''}
       ${f.src ? `<p class="sub" style="padding:8px 0">家計簿のカテゴリ: ${esc(f.cat || 'なし')}</p>` : ''}
       ${quick ? num('yen', '金額', '円') : ''}${txt('title', { toll: '区間', goods: '品名', parts: '品名' }[f.type] || '内容', `任意（${HINT[f.type]}）`, uniq(mine.filter((x) => groupOf(x.type) === groupOf(f.type)).map((x) => x.title)))}
-      ${noOdo(f.type) ? '' : num('km', '総走行距離', 'km', `任意${last ? `（直近 ${n0(last)}）` : ''}`)}
+      ${noOdo(f.type) ? '' : num('km', '総走行距離', 'km', `任意${last ? `（直近 ${n0(last)}）` : ''}`)}${sideOf(f.type) === 'fix' ? `<p class="sub" id="guess" aria-live="polite">${guessNote(f)}</p>` : ''}
       ${f.type === 'inspect' ? `<h3>法定費用</h3>${costs(LEGAL)}<h3>整備費用</h3>${costs(['parts', 'labor'])}<h3>合計</h3>` : costs(keys)}${quick ? '' : num('yen', keys.length ? '合計' : f.type === 'insure' ? '保険料' : '金額', '円')}
       ${sideOf(f.type) === 'fix' ? `<p class="sub">${keys.length ? '内訳が分からないときは、合計だけで構いません。' : ''}金額を入れると、費用の履歴にも出ます。</p>` : ''}
       <div class="pre" id="pre" aria-live="polite">${previewService()}</div>
@@ -845,6 +871,7 @@ sheetEl.addEventListener('input', (e) => {
     if (k in COSTS) $('#f-yen').value = form.yen;
     $('#f-yen').classList.toggle('auto', form.auto);
     $('#pre').innerHTML = previewService();
+    if ((k === 'km' || k === 'date') && $('#guess')) $('#guess').innerHTML = guessNote(form);
     return;
   }
   if (form.kind !== 'fill') return;

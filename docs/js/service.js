@@ -53,6 +53,53 @@ export const sortServices = (a) => [...a].sort((x, y) => (x.date !== y.date ? (x
 export const expiry = (list) => sortServices(list.filter((x) => x.type === 'inspect')).at(-1)?.until || null;
 export const daysTo = (date, today) => Math.round((Date.parse(date) - Date.parse(today)) / 864e5);
 
+// 走行距離の記録がない整備の、走行距離の推測。前後の記録（給油と、距離のある整備）の間を、日数で按分する。
+// 保存はせず、出すたびに計算する。前後がそろわない日や、前後の距離が食い違う所は null（根拠の弱い値を出さない）
+export function guessOdo(x, services, fills) {
+  if (x.odo || sideOf(x.type) !== 'fix' || !x.date) return null;
+  const marks = [...fills, ...services.filter((s) => s.id !== x.id)].filter((m) => m.odo && m.date).sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.odo - b.odo)),
+    same = marks.find((m) => m.date === x.date),
+    // 前の記録のうち最大の距離と、後の記録のうち最小の距離ではさむ。書き間違いがあれば lo > hi になる
+    lo = marks.filter((m) => m.date < x.date).reduce((p, m) => (p && p.odo > m.odo ? p : m), null),
+    hi = marks.filter((m) => m.date > x.date).reduce((p, m) => (p && p.odo <= m.odo ? p : m), null);
+  if (same) return (lo && lo.odo > same.odo) || (hi && hi.odo < same.odo) ? null : { odo: same.odo, lo: same, hi: same };
+  if (!lo || !hi || lo.odo > hi.odo) return null;
+  const odo = lo.odo + ((hi.odo - lo.odo) * daysTo(x.date, lo.date)) / daysTo(hi.date, lo.date);
+  // 細かい数字を確かな値に見せないよう、10 km単位に丸める。前後の記録の外には出さない
+  return { odo: Math.min(hi.odo, Math.max(lo.odo, Math.round(odo / 10) * 10)), lo, hi };
+}
+
+// 前回の交換からの走行距離を出す種類
+export const LAPS = ['oil', 'tire'];
+// 2つの距離の差。片方でも推測なら about とし、10 km単位に丸める。どちらかが不明か、差が負なら km は null
+const lap = (a, b) => {
+  const about = !!(a?.guess || b?.guess),
+    d = a && b ? b.odo - a.odo : -1;
+  return { km: d < 0 ? null : about ? Math.round(d / 10) * 10 : d, about };
+};
+const odoAt = (x, services, fills) => {
+  if (x.odo) return { odo: x.odo };
+  const g = guessOdo(x, services, fills);
+  return g && { odo: g.odo, guess: true };
+};
+// 同じ種類の、前の日の交換から何km走ったか。前の交換がなければ null。前の交換の距離が分からないとき、さらに前の交換とは比べない
+export function sinceLast(x, services, fills) {
+  const prev = LAPS.includes(x.type) && sortServices(services.filter((s) => s.type === x.type && s.date < x.date)).at(-1);
+  if (!prev) return null;
+  // 同じ日に分けて付けた記録があれば、距離の入っているものを使う
+  const best = services.find((s) => s.type === x.type && s.date === prev.date && s.odo) || prev;
+  return { ...lap(odoAt(best, services, fills), odoAt(x, services, fills)), date: prev.date };
+}
+// いちばん新しい交換から、いちばん新しい記録（給油と、距離のある整備）まで何km走ったか。at は、その記録の日付。交換のあとの記録がなければ空
+export function sinceNow(type, services, fills) {
+  const all = services.filter((s) => s.type === type),
+    date = sortServices(all).at(-1)?.date;
+  if (!date) return null;
+  const x = all.find((s) => s.date === date && s.odo) || all.find((s) => s.date === date),
+    now = [...fills, ...services].filter((m) => m.odo && m.date > date).sort((a, b) => (a.date !== b.date ? (a.date < b.date ? -1 : 1) : a.odo - b.odo)).at(-1);
+  return { ...lap(odoAt(x, services, fills), now), date, at: now?.date || '' };
+}
+
 const md = (s) => `${+s.slice(5, 7)}/${+s.slice(8)}`,
   n0 = (v) => Math.round(v).toLocaleString('ja-JP');
 // 入力画面の内容（文字）を記録の形にする。err は保存できない理由、warn は保存はできるが確かめてほしいこと
