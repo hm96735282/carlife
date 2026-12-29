@@ -2,7 +2,7 @@
 import { levyFor, plan, readBook, suggest, toData } from './book.js';
 import { chart, periods } from './charts.js';
 import { before, byYear, digits, distances, economy, monthly, parseForm, summary, twinOf } from './fuel.js';
-import { packRegroup, readRegroup, regroup } from './regroup.js';
+import { MID, SPLITS, packRegroup, readRegroup, regroup } from './regroup.js';
 import { DOCS, PARTS, dueOf, era, eraOfYear, fieldsOf, maxOf, parsePaper, unitOf } from './paper.js';
 import { COSTS, EXTRAS, GROUPS, INSPECTS, LAPS, LEGAL, LEVIES, PAGES, SIDES, TYPES, canSelf, canShare, costKeys, daysTo, expiry, groupOf, guessOdo, noFilterInfo, noOdo, pageList, parseItems, parseService, reshape, rest, sideOf, sinceLast, sinceNow, sortServices, splitLegal, total, totals } from './service.js';
 import * as S from './store.js';
@@ -405,7 +405,7 @@ const views = {
     <div><section class="card"><h2>ファイルに書き出す</h2><p class="sub gap">記録はこの端末の中だけにあります。すべての記録を1つのファイルにして、もう一方の端末への受け渡しと、消えたときの控えに使います。${S.paperCount() ? '車検証などの氏名や住所も、このファイルに入ります。' : ''}<br>${savedAt ? `最後の書き出し: ${when(savedAt)}${n ? '（そのあとに変更あり）' : ''}` : 'まだ書き出していません。'}</p><div class="btns"><button class="btn pri" data-export>書き出す</button>${!phone && navigator.canShare?.({ files: [new File(['{}'], 'a.json', { type: 'application/json' })] }) ? '<button class="btn" data-share>AirDropなどで送る</button>' : ''}</div>${phone ? '<p class="sub" style="margin-top:10px">「iCloud Drive」に保存すると、記録がiCloudに送られます。端末内だけに置くときは「このiPhone内」を選んでください。</p>' : ''}</section>
     <section class="card"><h2>ファイルを読み込む</h2><p class="sub gap">今の記録に統合します。同じ記録を両方で直したときは、後から直した方が残ります。同じファイルを何度読み込んでも、二重にはなりません。</p><label class="btn" tabindex="0">ファイルを選ぶ<input type="file" id="file" accept=".json,application/json" hidden></label></section>
     <section class="card"><h2>家計簿から取り込む</h2><p class="sub gap">家計簿アプリで書き出したファイル（.json）から、「車・バイク」の支出を取り込みます。洗車、オイル交換、物品購入、点検・車検、保険、駐車場、高速料金などに分けた案を、確かめてから取り込みます。前に取り込んだ支出は、二重になりません。</p><label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="book" accept=".json,application/json" hidden></label></section>
-    <section class="card"><h2>家計簿の分類を更新する</h2><p class="sub gap">家計簿アプリの「車・バイク」の分類を、このアプリの分け方にそろえます。自賠責保険料は「保険」、重量税などは「税金」に入ります。変わる内容を確かめてから、家計簿アプリで読み込む更新用のファイルを作ります。このアプリの記録は変わりません。</p><label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="regroup" accept=".json,application/json" hidden></label></section></div></div>`;
+    <section class="card"><h2>家計簿の分類を更新する</h2><p class="sub gap">家計簿アプリの「車・バイク」の分類を、このアプリの分け方にそろえます。自賠責保険料は「保険」、重量税などは「税金」に入ります。「車両購入」は「本体代」に改め、2つの法定費用のカテゴリはなくします。1件にまとまった車検費用も分けられます。変わる内容を確かめてから、家計簿アプリで読み込む更新用のファイルを作ります。このアプリの記録は変わりません。</p><label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="regroup" accept=".json,application/json" hidden></label></section></div></div>`;
   },
 };
 const paint = () => {
@@ -493,7 +493,20 @@ const typeOptions = (now, unsorted = true) => {
   const opt = (k) => `<option value="${k}" ${k === now ? 'selected' : ''}>${k === 'check' ? '点検（どちらか不明）' : TYPES[k]}</option>`;
   return Object.keys(GROUPS).filter((k) => unsorted || k !== 'unsorted').map((k) => (k === 'inspect' ? `<optgroup label="${GROUPS[k]}">${INSPECTS.filter((x) => x !== 'check' || now === x).map(opt).join('')}</optgroup>` : opt(k))).join('');
 };
-const regroupPlan = (f) => regroup(f.book, S.allServices(), S.vehicles(), f.pick);
+const regroupPlan = (f) => regroup(f.book, S.allServices(), S.vehicles(), f.pick, f.cuts);
+const changing = (p) => p.groups.reduce((t, g) => t + g.n, 0) + p.rows.filter((r) => r.use).length + p.splits.filter((r) => r.on && r.ok).length + p.bodies.filter((r) => r.sub && !p.rows.some((x) => x.id === r.id && x.use)).length;
+// 家計簿の分類の更新で、分ける金額に合わせて変わる部分
+const regroupRest = (p) => {
+  const cat = (from, to) => `${esc(from)}<span class="sub">→ ${esc(to)}</span>`,
+    why = { app: 'このアプリでの種類に合わせます', item: '品目から判断しました', maybe: '品目に保険や税金の言葉があります。ほかの費用を含まなければ選んでください' };
+  return `${p.made.length ? `<h3>新しく作るカテゴリ</h3><p>${p.made.map(esc).join('、')}</p>` : ''}
+      ${p.gone.length ? `<h3>なくすカテゴリ</h3><p>${p.gone.map(esc).join('、')}<br><span class="sub">中の記録は、下のとおり移ります。</span></p>` : ''}
+      ${p.groups.length ? `<h3>カテゴリごと移すもの</h3>${p.groups.map((g) => `<p class="cat"><span>${cat(g.from, g.to)}</span><span class="num">${g.n ? `${g.n}件・${n0(g.yen)}円` : '記録なし'}</span></p>`).join('')}` : ''}
+      ${p.rows.length ? `<h3>1件ずつ移すもの</h3>${p.rows.map((r) => `<div class="crow"><label><input type="checkbox" data-re="${esc(r.id)}" ${r.use ? 'checked' : ''}><span class="mid"><b class="num">${slash(r.date)}</b> ${esc(r.title || '品目なし')}<span class="sub">${esc(r.from)} → ${esc(r.to)}</span><span class="sub">${why[r.by]}</span></span><b class="num">${n0(r.yen)}円</b></label></div>`).join('')}` : ''}
+      ${p.stay.length ? `<h3>変えないもの</h3>${p.stay.map((s) => `<p class="cat"><span>${esc(s.name)}<span class="sub">${s.why === 'law' ? (s.n ? `このカテゴリに直接付いた記録が${s.n}件あるため、残します。その記録を上で分けるか、家計簿でほかのカテゴリに移すと、なくせます` : '税金・保険・本体代のどれか決められないカテゴリが中にあるため、残します') : '中に小カテゴリがあるため、移していません'}</span></span></p>`).join('')}` : ''}`;
+};
+const WRONG = '分けた金額の合計が、元の金額と合っていないものがあります。合わせるまで書き出せません。<br>';
+const leftText = (r) => (r.ok ? '<span class="sub">合計が元の金額と合いました</span>' : r.left > 0 ? `<span class="warn-t">あと${n0(r.left)}円</span> <button class="link" data-cutrest="${esc(r.id)}">残りを基本料にする</button>` : r.left < 0 ? `<span class="warn-t">${n0(-r.left)}円多くなっています</span>` : '<span class="warn-t">金額を確かめてください</span>');
 const bookPlan = (f) => plan(f.book, S.vehicles(), S.allServices(), S.booked(), f.pick, f.cut);
 // 確認画面の見出し。重なりそうなものを先に、未分類は家計簿のカテゴリごとに分けて最後に出す
 function sections(p) {
@@ -626,14 +639,12 @@ const sheets = {
   // 家計簿の分類の更新。変わるカテゴリと支出を見せて、更新用のファイルを作る
   regroup(f) {
     const p = regroupPlan(f),
-      cat = (from, to) => `${esc(from)}<span class="sub">→ ${esc(to)}</span>`,
-      n = p.groups.reduce((t, g) => t + g.n, 0) + p.rows.filter((r) => r.use).length,
-      why = { app: 'このアプリでの種類に合わせます', item: '品目から判断しました', maybe: '品目に保険や税金の言葉があります。ほかの費用を含まなければ選んでください' };
-    return `<div class="sh"><button data-close>やめる</button><h2>家計簿の分類の更新</h2><button data-ok ${p.records.length ? '' : 'disabled'}>書き出す</button></div><div class="body">
-      <div class="pre"><b class="num">${n}件</b>の支出の分類が変わります。<br><span class="sub">金額・日付・お店・メモと、「車・バイク」以外の記録は変わりません。</span></div>
-      ${p.groups.length ? `<h3>カテゴリごと移すもの</h3>${p.groups.map((g) => `<p class="cat"><span>${cat(g.from, g.to)}</span><span class="num">${g.n ? `${g.n}件・${n0(g.yen)}円` : '記録なし'}</span></p>`).join('')}` : ''}
-      ${p.rows.length ? `<h3>1件ずつ移すもの</h3>${p.rows.map((r) => `<div class="crow"><label><input type="checkbox" data-re="${esc(r.id)}" ${r.use ? 'checked' : ''}><span class="mid"><b class="num">${slash(r.date)}</b> ${esc(r.title || '品目なし')}<span class="sub">${esc(r.from)} → ${esc(r.to)}</span><span class="sub">${why[r.by]}</span></span><b class="num">${n0(r.yen)}円</b></label></div>`).join('')}` : ''}
-      ${p.stay.length ? `<h3>変えないもの</h3>${p.stay.map((s) => (s.why === 'one' ? `<p class="cat"><span>${slash(s.date)}の車検${s.yen === null ? '' : `（${n0(s.yen)}円）`}<span class="sub">家計簿では1件にまとまっているため、分けていません。内訳: ${s.parts.map(([l, y]) => `${l} ${n0(y)}円`).join('、')}</span></span></p>` : `<p class="cat"><span>${esc(s.name)}<span class="sub">中に小カテゴリがあるため、移していません</span></span></p>`)).join('')}` : ''}
+      n = changing(p);
+    return `<div class="sh"><button data-close>やめる</button><h2>家計簿の分類の更新</h2><button data-ok ${p.records.length && !p.wrong ? '' : 'disabled'}>書き出す</button></div><div class="body">
+      <div class="pre"><b class="num" id="re-n">${n}件</b>の支出の分類が変わります。<br><span class="warn-t" id="re-w">${p.wrong ? WRONG : ''}</span><span class="sub">合計金額・日付・お店・メモと、「車・バイク」以外の記録は変わりません。</span></div>
+      ${p.splits.length ? `<h3>まとまった車検・点検の費用を分ける</h3><p class="sub gap">分けるものを選び、明細を見て金額を入れてください。車検の費用でなければ、選ばないでください。このアプリの車検の記録に内訳があれば、先に入っています。</p>${p.splits.map((r) => `<div class="crow"><label><input type="checkbox" data-cuton="${esc(r.id)}" ${r.on ? 'checked' : ''} ${r.no ? 'disabled' : ''}><span class="mid"><b class="num">${slash(r.date)}</b> ${esc(r.title || '品目なし')}<span class="sub">${esc(r.from)}</span></span><b class="num">${n0(r.yen)}円</b></label>${r.no ? '<p class="warn-t">未払い・立替払いなど、ほかの記録と結び付いているため、ここでは分けられません。</p>' : ''}${r.on ? `<div class="cuts">${Object.entries(SPLITS).map(([k, o]) => `<label class="f"><span>${o.name}<small>${MID[o.mid]}</small></span><input data-cutv="${esc(r.id)}" data-k="${k}" inputmode="numeric" autocomplete="off" value="${esc(r.vals[k] ?? '')}" placeholder="なし"><span>円</span></label>`).join('')}<p data-left="${esc(r.id)}" aria-live="polite">${leftText(r)}</p></div>` : ''}</div>`).join('')}` : ''}
+      ${p.bodies.length ? `<h3>本体代の中の分類を選ぶ</h3>${p.bodies.map((r) => `<div class="crow"><div class="buy"><span class="mid"><b class="num">${slash(r.date)}</b> ${esc(r.title || '品目なし')}</span><b class="num">${n0(r.yen)}円</b></div><div class="picks" style="margin-left:0;grid-template-columns:1fr"><select data-bodysub="${esc(r.id)}" aria-label="本体代の中の分類"><option value="">決めない（本体代のまま）</option>${r.to.map(([id, l]) => `<option value="${esc(id)}" ${id === r.sub ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div></div>`).join('')}` : ''}
+      <div id="re-rest">${regroupRest(p)}</div>
       <h3>このあとの手順</h3><ol class="steps"><li>選んだ家計簿のファイルは、更新前の控えとして残しておいてください。</li><li>右上の「書き出す」で、更新用のファイルを作ります。</li><li>家計簿アプリの「保存と受け渡し」→「ファイルを読み込む」で、そのファイルを選びます。「iPhoneで作られたファイル」と出ますが、そのまま読み込んでください。</li><li>読み込んだあと、家計簿アプリで保存し、もう一方の端末にも渡してください。</li></ol><p class="sub">ファイルを作るまでに家計簿のカテゴリや車の支出を直していたら、家計簿からもう一度書き出して、選び直してください。</p></div>`;
   },
   confirm: (f) => shell(esc(f.title), `<p style="padding:10px 0">${esc(f.text)}</p>`, esc(f.yes || '')),
@@ -707,8 +718,8 @@ async function submit() {
       draw();
       toastUndo(more.list.length ? `${more.list.length + 1}件を保存しました` : mates.length ? `保存しました。まとめて入れた${mates.length}件もそろえました` : '保存しました', undo);
     } else if (f.kind === 'regroup') {
-      const { records } = regroupPlan(f);
-      if (!records.length) return;
+      const { records, wrong } = regroupPlan(f);
+      if (!records.length || wrong) return;
       if (!(await giveFile(new File([packRegroup(f.book, records)], `家計簿の更新用-${today()}-${clock()}.json`, { type: 'application/json' }), phone))) return;
       close();
       toast('更新用のファイルを書き出しました。家計簿アプリで読み込んでください');
@@ -849,9 +860,9 @@ async function receive(file) {
 }
 
 async function receiveRegroup(file) {
-  const f = { kind: 'regroup', book: readRegroup(await file.text()), pick: {} },
+  const f = { kind: 'regroup', book: readRegroup(await file.text()), pick: {}, cuts: {} },
     p = regroupPlan(f);
-  if (p.records.length || p.rows.length || p.stay.length) return open(f);
+  if (p.records.length || p.rows.length || p.splits.length || p.bodies.length || p.stay.length) return open(f);
   open({ kind: 'confirm', title: '変えるものはありません', text: p.cars ? `「車・バイク」の支出${p.cars}件の分類は、すでにこのアプリの分け方にそろっています。` : 'このファイルには、「車・バイク」の支出がありません。' });
 }
 async function receiveBook(file) {
@@ -1030,6 +1041,12 @@ const acts = {
     drawSheet();
     $(`[data-all="${CSS.escape(key)}"]`)?.focus();
   },
+  cutrest: (id) => {
+    const r = regroupPlan(form).splits.find((x) => x.id === id);
+    form.cuts[id] = { on: true, vals: { ...r.vals, basic: Number(r.vals.basic || 0) + r.left } };
+    drawSheet();
+    $(`[data-cutv="${CSS.escape(id)}"][data-k="basic"]`).focus();
+  },
   export: () => guard(() => send(phone)),
   share: () => guard(() => send(true)),
 };
@@ -1071,6 +1088,30 @@ document.addEventListener('change', (e) => {
 });
 sheetEl.addEventListener('input', (e) => {
   const k = e.target.dataset.f;
+  if (e.target.dataset.bodysub) {
+    const id = e.target.dataset.bodysub;
+    form.pick[id] = e.target.value;
+    drawSheet();
+    return $(`[data-bodysub="${CSS.escape(id)}"]`).focus({ preventScroll: true });
+  }
+  // 車検の費用を分ける欄。入力中の欄を描き直さないよう、合計の案内だけを変える
+  const { cuton, cutv } = e.target.dataset;
+  if (cuton) {
+    form.cuts[cuton] = { ...form.cuts[cuton], on: e.target.checked };
+    drawSheet();
+    return $(`[data-cuton="${CSS.escape(cuton)}"]`).focus({ preventScroll: true });
+  }
+  if (cutv) {
+    const old = regroupPlan(form).splits.find((x) => x.id === cutv);
+    form.cuts[cutv] = { on: true, vals: { ...old.vals, [e.target.dataset.k]: digits(e.target.value) } };
+    const p = regroupPlan(form);
+    $(`[data-left="${CSS.escape(cutv)}"]`).innerHTML = leftText(p.splits.find((x) => x.id === cutv));
+    $('#sheet [data-ok]').disabled = !p.records.length || p.wrong > 0;
+    $('#re-w').innerHTML = p.wrong ? WRONG : '';
+    $('#re-n').textContent = `${changing(p)}件`;
+    $('#re-rest').innerHTML = regroupRest(p);
+    return;
+  }
   if (e.target.dataset.re) {
     form.pick[e.target.dataset.re] = e.target.checked;
     drawSheet();
