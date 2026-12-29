@@ -2,6 +2,7 @@
 import { chart } from './charts.js';
 import { HEADER, decode, plan, readCsv } from './csv.js';
 import { before, digits, economy, parseForm, summary, third, twinOf } from './fuel.js';
+import { findShops, readBook } from './shops.js';
 import * as S from './store.js';
 
 const $ = (s) => document.querySelector(s),
@@ -157,9 +158,11 @@ const views = {
     return `<h1>設定</h1>${notices()}<div class="half"><section class="card"><h2>乗り物</h2><p class="sub">押すと、名前や種類を変えられます。</p>${S.vehicles().map((v) => `<button class="row" data-vedit="${esc(v.id)}"><span class="mid"><span class="t">${esc(v.name)}</span><span class="s">${TYPE[v.type]}・給油${S.fills(v.id).length}件</span></span><span class="link" style="margin:0;min-height:0">変更</span></button>`).join('')}<button class="btn" data-vnew style="margin-top:8px">乗り物を追加</button></section>
     <div><section class="card"><h2>ファイルに書き出す</h2><p class="sub gap">記録はこの端末の中だけにあります。すべての記録を1つのファイルにして、もう一方の端末への受け渡しと、消えたときの控えに使います。<br>${savedAt ? `最後の書き出し: ${when(savedAt)}${n ? '（そのあとに変更あり）' : ''}` : 'まだ書き出していません。'}</p><div class="btns"><button class="btn pri" data-export>書き出す</button>${!phone && navigator.canShare?.({ files: [new File(['{}'], 'a.json', { type: 'application/json' })] }) ? '<button class="btn" data-share>AirDropなどで送る</button>' : ''}</div>${phone ? '<p class="sub" style="margin-top:10px">「iCloud Drive」に保存すると、記録がiCloudに送られます。端末内だけに置くときは「このiPhone内」を選んでください。</p>' : ''}</section>
     <section class="card"><h2>ファイルを読み込む</h2><p class="sub gap">今の記録に統合します。同じ記録を両方で直したときは、後から直した方が残ります。同じファイルを何度読み込んでも、二重にはなりません。</p><label class="btn" tabindex="0">ファイルを選ぶ<input type="file" id="file" accept=".json,application/json" hidden></label></section>
-    <section class="card"><h2>CSVから給油記録を入れる</h2><p class="sub gap">ほかのアプリや表計算ソフトの記録を取り込みます。選んだあとに、内容を確かめてから取り込みます。1行目の見出しは、次のとおりです。<br><span style="overflow-wrap:anywhere">${HEADER}</span></p><label class="btn" tabindex="0">CSVを選ぶ<input type="file" id="csv" accept=".csv,.tsv,.txt,text/csv,text/plain" hidden></label></section></div></div>`;
+    <section class="card"><h2>CSVから給油記録を入れる</h2><p class="sub gap">ほかのアプリや表計算ソフトの記録を取り込みます。選んだあとに、内容を確かめてから取り込みます。1行目の見出しは、次のとおりです。<br><span style="overflow-wrap:anywhere">${HEADER}</span></p><label class="btn" tabindex="0">CSVを選ぶ<input type="file" id="csv" accept=".csv,.tsv,.txt,text/csv,text/plain" hidden></label></section>
+    <section class="card"><h2>家計簿から店名を入れる</h2><p class="sub gap">家計簿アプリで書き出したファイル（.json）から、日付と金額が合う支出を探し、店名のない給油記録に店名を入れます。ファイルは照合に使うだけで、家計簿の内容は保存しません。<br>店名のない給油記録: ${noShop().length}件</p>${noShop().length ? '<label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="book" accept=".json,application/json" hidden></label>' : ''}</section></div></div>`;
   },
 };
+const noShop = () => S.vehicles().flatMap((v) => S.fills(v.id).filter((f) => !f.place).map((f) => ({ ...f, type: v.type, car: v.name })));
 const paint = () => charts.forEach(([s, d, o]) => chart($(s), d, o));
 const route = () => (Object.hasOwn(views, location.hash.slice(1)) ? location.hash.slice(1) : 'home');
 function draw() {
@@ -238,11 +241,22 @@ const sheets = {
       ${segs('', '表示する行', 'show', f.all ? 'all' : 'check', [['check', `確認が必要 ${p.check.length}件`], ['all', `すべて ${p.rows.length}件`]])}
       ${list.map(one).join('') || '<p class="empty">確認が必要な行はありません。</p>'}</div>`;
   },
+  shops(f) {
+    const n = f.list.filter((x) => x.pick).length,
+      hit = f.list.filter((x) => x.options.length),
+      ask = hit.filter((x) => !x.sure),
+      sure = hit.filter((x) => x.sure),
+      one = (x) => `<div class="crow"><div><b class="num">${slash(x.fill.date)}</b> <span class="num">${esc(x.fill.car)}・${nk(x.fill.litres)} L${x.fill.yen ? `・${n0(x.fill.yen)}円` : '・金額なし'}</span></div>
+        <select class="shop" data-shop="${esc(x.fill.id)}" aria-label="${slash(x.fill.date)}の店名"><option value="">入れない</option>${x.options.map((o) => `<option value="${esc(o.place)}" ${o.place === x.pick ? 'selected' : ''}>${esc(o.place)}${o.notes.length ? `（${esc(o.notes.join('、'))}）` : ''}</option>`).join('')}</select>${x.sure ? '' : x.options.map((o) => `<p class="sub">${esc(o.place)}: ${esc(o.notes.join('、') || '日付と金額が同じ')}</p>`).join('')}</div>`,
+      part = (t, l) => (l.length ? `<h2 style="margin-top:20px">${t} <span class="num">${l.length}件</span></h2>${l.map(one).join('')}` : '');
+    return `<div class="sh"><button data-close>やめる</button><h2>店名の確認</h2><button data-ok ${n ? '' : 'disabled'}>入れる</button></div><div class="body"><div class="pre"><b class="num" id="shop-n">${n}件</b>の給油記録に店名を入れます。${f.list.length > hit.length ? `<br><span class="sub">合う支出が見つからない記録が${f.list.length - hit.length}件あります。</span>` : ''}</div>
+      ${part('選んでください', ask)}${part('日付と金額が同じ', sure)}</div>`;
+  },
   confirm: (f) => shell(esc(f.title), `<p style="padding:10px 0">${esc(f.text)}</p>`, esc(f.yes || '')),
 };
 const drawSheet = () => {
   const top = sheetEl.querySelector('.body')?.scrollTop || 0;
-  sheetEl.className = ['fill', 'csv'].includes(form.kind) ? '' : 'small';
+  sheetEl.className = ['fill', 'csv', 'shops'].includes(form.kind) ? '' : 'small';
   sheetEl.innerHTML = sheets[form.kind](form);
   sheetEl.querySelector('.body').scrollTop = top;
 };
@@ -250,7 +264,7 @@ function open(f) {
   form = f;
   drawSheet();
   if (!sheetEl.open) sheetEl.showModal();
-  if (!touch && !['cars', 'csv'].includes(f.kind)) $(f.kind === 'vehicle' ? '#f-name' : '#f-km')?.focus();
+  if (!touch && !['cars', 'csv', 'shops'].includes(f.kind)) $(f.kind === 'vehicle' ? '#f-name' : '#f-km')?.focus();
 }
 function close() {
   form = null;
@@ -303,6 +317,20 @@ async function submit() {
       location.hash = 'history';
       draw();
       toastUndo(`${p.used.length}件を取り込みました`, undo);
+    } else if (f.kind === 'shops') {
+      // 確認しているあいだに、別の画面で店名が入った記録は変えない
+      const now = new Map(noShop().map((x) => [x.id, x])),
+        items = f.list
+          .filter((x) => x.pick && now.has(x.fill.id))
+          .map((x) => {
+            const { id, type, car, ...data } = now.get(x.fill.id);
+            return { id, kind: 'fill', data: { ...data, place: x.pick } };
+          });
+      if (!items.length) return;
+      const undo = await S.put(items);
+      close();
+      draw();
+      toastUndo(`${items.length}件に店名を入れました`, undo);
     } else {
       close();
       await f.fn();
@@ -395,6 +423,12 @@ async function receiveCsv(file) {
   open({ kind: 'csv', rows, vehicleId: S.vehicle().id, pick: {}, after: {}, all: false });
 }
 
+async function receiveBook(file) {
+  const list = findShops(noShop(), readBook(await file.text())).sort((a, b) => (a.fill.date < b.fill.date ? 1 : -1));
+  if (!list.some((x) => x.options.length)) return open({ kind: 'confirm', title: '合う支出がありません', text: `店名のない給油記録${list.length}件と、日付や金額が合う支出は見つかりませんでした。家計簿に店名が入っているか、書き出した時期が新しいかを確かめてください。` });
+  open({ kind: 'shops', list: list.map((x) => ({ ...x, sure: !!x.pick })) });
+}
+
 // ---------- 操作 ----------
 const acts = {
   new: () => open(newFill()),
@@ -481,14 +515,20 @@ document.addEventListener('click', (e) => {
   if (k) run(() => acts[k](el.dataset[k]));
 });
 document.addEventListener('change', (e) => {
-  if (!['file', 'csv'].includes(e.target.id)) return;
-  const fn = e.target.id === 'csv' ? receiveCsv : receive;
+  const fn = { file: receive, csv: receiveCsv, book: receiveBook }[e.target.id];
+  if (!fn) return;
   const [file] = e.target.files;
   e.target.value = '';
   if (file) run(() => fn(file));
 });
 sheetEl.addEventListener('input', (e) => {
   const k = e.target.dataset.f;
+  if (e.target.dataset.shop) {
+    form.list.find((x) => x.fill.id === e.target.dataset.shop).pick = e.target.value;
+    const n = form.list.filter((x) => x.pick).length;
+    $('#shop-n').textContent = `${n}件`;
+    sheetEl.querySelector('[data-ok]').disabled = !n;
+  }
   if (e.target.dataset.after) form.after[e.target.dataset.after] = e.target.checked;
   if (!k) return;
   if (form.kind === 'csv') {

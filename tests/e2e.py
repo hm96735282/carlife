@@ -127,6 +127,16 @@ with sync_playwright() as p:
     y.click("[data-ok]"); y.wait_for_timeout(200); eq(y.locator("[data-edit]").count(), 4, "CSVの取り込み"); assert "バイク" in y.inner_text(".top"); assert "33.3 km/L" in y.inner_text("#main"); y.click("#toast button"); y.wait_for_timeout(150); eq(y.locator("[data-edit]").count(), 0, "取り込みの取り消し")
     csv(body, "utf-8-sig"); y.click("[data-ok]"); y.wait_for_timeout(200); csv(body); assert "0件を" in y.inner_text("#sheet") and y.is_disabled("[data-ok]"), "読み直し"; y.click("[data-close]")
     csv("2026/7/1,9000,300,6,,,50\r\n"); y.click("[data-ok]"); y.wait_for_timeout(200); assert "金額なし" in y.inner_text("#main"); y.locator("[data-edit]").first.click(); y.fill("#f-memo", "x"); y.click("[data-ok]"); y.wait_for_selector("#sheet", state="hidden"); go(y, "analysis"); assert "NaN" not in y.inner_text("#main"); z.close()
+    # 家計簿のファイルから店名を入れる。確かなものだけ選んでおき、家計簿の内容は保存しない
+    z, y = page(b, viewport={"width": 390, "height": 844}); y.goto(U + "#settings"); y.wait_for_selector("#csv", state="attached")
+    csv("2026/5/1,8000,,6,1000,,\r\n2026/5/9,8300,300,6,1100,,50\r\n2026/5/20,8600,300,6,1200,,50\r\n"); y.click("[data-ok]"); y.wait_for_selector("#sheet", state="hidden")
+    import json
+    tx = lambda i, d, n, pl, **k: {"id": f"t{i}", "kind": "tx", "updatedAt": 1, "data": {"type": "payment", "date": d, "amount": n, "place": pl, "tags": ["k08-7"], "memo": "秘密のメモ", **k}}
+    bk = json.dumps({"app": "kakeibo", "version": 15, "records": [{"id": "k08-7", "kind": "tag", "updatedAt": 1, "data": {"name": "ガソリン", "parent": None}}, tx(1, "2026-05-01", 1000, "みほん石油 <駅前>"), tx(2, "2026-05-11", 1100, "国道のスタンド"), tx(3, "2026-05-20", 777, "秘密の店", tags=[])]})
+    go(y, "settings"); y.set_input_files("#book", {"name": "k.json", "mimeType": "application/json", "buffer": bk.encode()}); y.wait_for_timeout(150); t = y.inner_text("#sheet")
+    assert "1件の給油記録" in t and "2日あと" in t and "見つからない記録が1件" in t and "秘密" not in t, t; y.locator(".shop").first.select_option("国道のスタンド"); assert "2件の給油記録" in y.inner_text("#sheet"); y.screenshot(path=out / "sp-shops.png")
+    y.click("[data-ok]"); y.wait_for_timeout(200); go(y, "history"); t = y.inner_text("#main"); assert "みほん石油 <駅前>" in t and "国道のスタンド" in t and "店名なし" in t, t; y.click("#toast button"); y.wait_for_timeout(150); eq(y.inner_text("#main").count("店名なし"), 3, "店名の取り消し")
+    assert "秘密" not in y.evaluate("import('./js/store.js').then(S=>S.makePack().text)"), "家計簿の内容を保存しない"; z.close()
     # ブラウザの設定（CSP）が、外部への通信を実際に止める
     x = b.new_page(); x.goto(U)
     eq(x.evaluate("fetch('https://example.invalid/').then(()=>'通った',()=>new Promise(r=>setTimeout(()=>r(window.v),100)))") if x.evaluate("addEventListener('securitypolicyviolation',e=>{window.v=e.effectiveDirective})") is None else None, "connect-src", "CSP"); x.close()
