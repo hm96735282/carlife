@@ -1,7 +1,8 @@
 // 画面と操作。計算は fuel.js、保存は store.js、書き出しの形は pack.js
+import { plan, readBook, toData } from './book.js';
 import { chart } from './charts.js';
 import { before, byYear, digits, distances, economy, parseForm, summary, twinOf } from './fuel.js';
-import { COSTS, LEGAL, TYPES, canSelf, costKeys, daysTo, expiry, parseService, reshape, rest, sortServices, total } from './service.js';
+import { COSTS, GROUPS, INSPECTS, LEGAL, TYPES, canSelf, costKeys, daysTo, expiry, groupOf, parseService, reshape, rest, sortServices, total } from './service.js';
 import * as S from './store.js';
 
 const $ = (s) => document.querySelector(s),
@@ -37,7 +38,7 @@ const P = {
 };
 const icon = (k) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${P[k]}"/></svg>`;
 
-let form = null, // 開いている入力画面 { kind: 'fill' | 'service' | 'vehicle' | 'confirm', ... }
+let form = null, // 開いている入力画面 { kind: 'fill' | 'service' | 'vehicle' | 'book' | 'confirm', ... }
   range = '1y',
   hist = 'fill', // 履歴に出すもの。給油（fill）と整備・車検（service）
   only = '', // 整備・車検の履歴を、1つの種類に絞る
@@ -98,7 +99,7 @@ const yenOf = (v) => (v === null ? '金額なし' : `${n0(v)}円`);
 function serviceRow(x) {
   const left = rest(x),
     split = left === null ? [] : [...Object.keys(COSTS).filter((k) => x[k] !== null).map((k) => `${COSTS[k]} ${n0(x[k])}円`), ...(left ? [left > 0 ? `その他 ${n0(left)}円` : `値引きなど −${n0(-left)}円`] : [])],
-    sub = [x.title && x.place, x.odo ? `${n0(x.odo)} km` : '', canSelf(x.type) && x.by === 'self' ? '自分で作業' : ''].filter(Boolean).join('・');
+    sub = [x.type === 'unsorted' && x.cat, x.title && x.place, x.odo ? `${n0(x.odo)} km` : '', x.type === 'insure' && x.until ? `満期 ${slash(x.until)}` : '', canSelf(x.type) && x.by === 'self' ? '自分で作業' : ''].filter(Boolean).join('・');
   return `<button class="row" data-edit="${esc(x.id)}"><span class="mid"><span class="t">${md(x.date)}　${TYPES[x.type]}${x.title || x.place ? `<span class="what">${esc(x.title || x.place)}</span>` : ''}</span>${sub ? `<span class="s num">${esc(sub)}</span>` : ''}${split.length ? `<span class="s wrap num">${split.map((t, i) => `<span class="nw">${t}${i < split.length - 1 ? '・' : ''}</span>`).join('<wbr>')}</span>` : ''}</span><span class="amt num">${yenOf(x.yen)}</span></button>`;
 }
 // 車検の満了日。車検を記録していない乗り物には出さない
@@ -107,6 +108,15 @@ function due() {
   if (!d) return '';
   const n = daysTo(d, today());
   return `<p class="card due"><span>車検の満了日</span><b class="num">${slash(d)}</b><span class="num ${n < 0 ? 'err' : 'sub'}">${n < 0 ? `${-n}日過ぎています` : n ? `あと${n}日` : '今日まで'}</span></p>`;
+}
+// 未分類の記録の内訳。次にどの種類を足すかを決めるために、家計簿のカテゴリごとの件数と金額を出す
+function cats(list) {
+  const m = new Map();
+  for (const x of list) {
+    const o = m.get(x.cat || 'カテゴリなし') || { n: 0, yen: 0 };
+    m.set(x.cat || 'カテゴリなし', { n: o.n + 1, yen: o.yen + (x.yen || 0) });
+  }
+  return `<section class="card"><h2>家計簿のカテゴリごとの内訳</h2>${[...m].sort((a, b) => b[1].n - a[1].n).map(([k, o]) => `<p class="cat"><span>${esc(k)}</span><span class="num">${o.n}件・${n0(o.yen)}円</span></p>`).join('')}</section>`;
 }
 const recent = () => {
   const list = sortServices(S.services(S.vehicle().id));
@@ -141,12 +151,12 @@ const views = {
     const top = `${header('履歴')}${segs('', '履歴の種類', 'hist', hist, [['fill', '給油'], ['service', '整備・車検']])}`;
     if (hist === 'service') {
       const list = sortServices(S.services(S.vehicle().id)).reverse(),
-        have = Object.keys(TYPES).filter((k) => list.some((x) => x.type === k)),
+        have = Object.keys(GROUPS).filter((k) => list.some((x) => groupOf(x.type) === k)),
         now = have.includes(only) ? only : '',
         months = new Map();
-      for (const x of list) if (!now || x.type === now) months.set(x.date.slice(0, 7), [...(months.get(x.date.slice(0, 7)) || []), x]);
+      for (const x of list) if (!now || groupOf(x.type) === now) months.set(x.date.slice(0, 7), [...(months.get(x.date.slice(0, 7)) || []), x]);
       if (!list.length) return `${top}<section class="card empty"><p>${esc(S.vehicle().name)}の整備・車検の記録はまだありません。</p><button class="btn pri" data-new style="margin-top:14px">最初の記録を入力</button></section>`;
-      return `${top}${due()}${have.length > 1 ? `<div class="chips" role="group" aria-label="種類で絞る">${[['', 'すべて'], ...have.map((k) => [k, TYPES[k]])].map(([k, l]) => `<button class="chip" data-only="${k}" aria-pressed="${k === now}">${l}</button>`).join('')}</div>` : ''}${[...months].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${n0(a.reduce((s, x) => s + (x.yen || 0), 0))}円</span></div><section class="card" style="padding-block:4px">${a.map(serviceRow).join('')}</section>`).join('')}`;
+      return `${top}${due()}${have.length > 1 ? `<div class="chips" role="group" aria-label="種類で絞る">${[['', 'すべて'], ...have.map((k) => [k, GROUPS[k]])].map(([k, l]) => `<button class="chip" data-only="${k}" aria-pressed="${k === now}">${l}</button>`).join('')}</div>` : ''}${now === 'unsorted' ? cats(list.filter((x) => x.type === now)) : ''}${[...months].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${n0(a.reduce((s, x) => s + (x.yen || 0), 0))}円</span></div><section class="card" style="padding-block:4px">${a.map(serviceRow).join('')}</section>`).join('')}`;
     }
     const list = S.fills(S.vehicle().id),
       g = new Map();
@@ -205,7 +215,8 @@ const views = {
       n = S.dirty();
     return `<h1>設定</h1>${notices()}<div class="half"><section class="card"><h2>乗り物</h2><p class="sub">押すと、名前や種類を変えられます。</p>${S.vehicles().map((v) => `<button class="row" data-vedit="${esc(v.id)}"><span class="mid"><span class="t">${esc(v.name)}</span><span class="s">${TYPE[v.type]}・${counts(v.id)}</span></span><span class="link" style="margin:0;min-height:0">変更</span></button>`).join('')}<button class="btn" data-vnew style="margin-top:8px">乗り物を追加</button></section>
     <div><section class="card"><h2>ファイルに書き出す</h2><p class="sub gap">記録はこの端末の中だけにあります。すべての記録を1つのファイルにして、もう一方の端末への受け渡しと、消えたときの控えに使います。<br>${savedAt ? `最後の書き出し: ${when(savedAt)}${n ? '（そのあとに変更あり）' : ''}` : 'まだ書き出していません。'}</p><div class="btns"><button class="btn pri" data-export>書き出す</button>${!phone && navigator.canShare?.({ files: [new File(['{}'], 'a.json', { type: 'application/json' })] }) ? '<button class="btn" data-share>AirDropなどで送る</button>' : ''}</div>${phone ? '<p class="sub" style="margin-top:10px">「iCloud Drive」に保存すると、記録がiCloudに送られます。端末内だけに置くときは「このiPhone内」を選んでください。</p>' : ''}</section>
-    <section class="card"><h2>ファイルを読み込む</h2><p class="sub gap">今の記録に統合します。同じ記録を両方で直したときは、後から直した方が残ります。同じファイルを何度読み込んでも、二重にはなりません。</p><label class="btn" tabindex="0">ファイルを選ぶ<input type="file" id="file" accept=".json,application/json" hidden></label></section></div></div>`;
+    <section class="card"><h2>ファイルを読み込む</h2><p class="sub gap">今の記録に統合します。同じ記録を両方で直したときは、後から直した方が残ります。同じファイルを何度読み込んでも、二重にはなりません。</p><label class="btn" tabindex="0">ファイルを選ぶ<input type="file" id="file" accept=".json,application/json" hidden></label></section>
+    <section class="card"><h2>家計簿から取り込む</h2><p class="sub gap">家計簿アプリで書き出したファイル（.json）から、「車・バイク」の支出を取り込みます。洗車、オイル交換、物品購入、点検・車検、保険などに分けた案を、確かめてから取り込みます。前に取り込んだ支出は、二重になりません。</p><label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="book" accept=".json,application/json" hidden></label></section></div></div>`;
   },
 };
 const paint = () => charts.forEach(([s, d, o]) => chart($(s), d, o));
@@ -243,7 +254,7 @@ function previewService() {
 }
 const recSeg = (f) => (f.id ? '' : segs('', '記録の種類', 'rec', f.kind, [['fill', '給油'], ['service', '整備・車検']]));
 const carSelect = (f) => (S.vehicles().length > 1 ? `<label class="f" style="border:0"><span>乗り物</span><select id="f-vehicleId" data-f="vehicleId">${S.vehicles().map((v) => `<option value="${esc(v.id)}" ${v.id === f.vehicleId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : '');
-const HINT = { wash: '手洗い、洗車機など', oil: '銘柄、量など', tire: '銘柄、サイズなど', parts: 'ワイパー、電池など', goods: '買った物', inspect: '交換した部品など', other: '点検、修理など' };
+const HINT = { wash: '手洗い、洗車機など', oil: '銘柄、量など', tire: '銘柄、サイズなど', parts: 'ワイパー、電池など', goods: '買った物', inspect: '交換した部品など', check12: '交換した部品など', check24: '交換した部品など', check: '点検の内容など', insure: '任意保険、自賠責など', other: '修理など', unsorted: '' };
 const parsed = () => parseForm(form, S.fills(form.vehicleId), today());
 function preview() {
   const { data, err, ok } = parsed(),
@@ -260,6 +271,22 @@ function preview() {
       ? `<span class="sub">今回の燃費</span><br><b class="num">${n1(e.kmL)} km/L</b> <span class="sub num">${n0(e.span)} km走行</span>`
       : `<span class="sub">${data.missed ? '記録漏れがあるため、今回の燃費は計算しません' : data.full ? '次の満タン給油から燃費が出ます' : '次に満タンにしたとき、今回の分も合わせて計算します'}</span>`) + price + twin
   );
+}
+const carPick = (attr, now, none) => `<select ${attr} aria-label="乗り物"><option value="">${none}</option>${S.vehicles().map((v) => `<option value="${esc(v.id)}" ${v.id === now ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>`;
+const typeOptions = (now) => {
+  const opt = (k) => `<option value="${k}" ${k === now ? 'selected' : ''}>${k === 'check' ? '点検（どちらか不明）' : TYPES[k]}</option>`;
+  return Object.keys(GROUPS).map((k) => (k === 'inspect' ? `<optgroup label="${GROUPS[k]}">${INSPECTS.filter((x) => x !== 'check' || now === x).map(opt).join('')}</optgroup>` : opt(k))).join('');
+};
+const bookPlan = (f) => plan(f.book, S.vehicles(), S.allServices(), S.booked(), f.pick, f.cut);
+// 確認画面の見出し。重なりそうなものを先に、未分類は家計簿のカテゴリごとに分けて最後に出す
+function sections(p) {
+  const m = new Map(),
+    add = (key, name, note, r) => m.set(key, { key, name, note, rows: [...(m.get(key)?.rows || []), r] });
+  for (const r of p.rows) if (r.gone || r.twin) add('twin', '重なっているかもしれない支出', '必要なものだけ選んでください', r);
+  for (const k of Object.keys(GROUPS)) for (const r of p.rows) if (groupOf(r.type) === k && !r.gone && !r.twin && k !== 'unsorted') add(k, GROUPS[k], '', r);
+  const rest = p.rows.filter((r) => r.type === 'unsorted' && !r.gone && !r.twin);
+  for (const r of rest) add(`u:${r.cat}`, `未分類: ${r.cat || 'カテゴリなし'}`, '', r);
+  return [...m.values()];
 }
 const sheets = {
   fill(f) {
@@ -287,20 +314,22 @@ const sheets = {
       keys = costKeys(f.type, f.by),
       costs = (ks) => ks.map((k) => num(k, COSTS[k], '円', '任意')).join(''),
       last = Math.max(0, ...[...S.fills(f.vehicleId), ...S.services(f.vehicleId)].filter((x) => x.id !== f.id).map((x) => x.odo || 0)),
-      chips = `<div class="chips" role="group" aria-label="種類">${Object.entries(TYPES).map(([k, l]) => `<button class="chip" data-type="${k}" aria-pressed="${k === f.type}">${l}</button>`).join('')}</div>`;
+      chips = `<div class="chips" role="group" aria-label="種類">${Object.entries(GROUPS).filter(([k]) => k !== 'unsorted' || f.src).map(([k, l]) => `<button class="chip" data-type="${k}" aria-pressed="${k === groupOf(f.type)}">${l}</button>`).join('')}</div>`,
+      kinds = INSPECTS.includes(f.type) ? `${segs('', '点検・車検の種類', 'insp', f.type, INSPECTS.filter((k) => k !== 'check').map((k) => [k, TYPES[k]]))}${f.type === 'check' ? '<p class="warn-t gap">12か月点検か24か月点検かが決まっていません。分かれば選んでください。</p>' : ''}` : '';
     return shell(
       f.id ? '整備・車検を直す' : '整備・車検を入力',
       `${recSeg(f)}${carSelect(f)}${chips}${
         f.type
-          ? `${canSelf(f.type) ? segs('', '作業した人', 'by', f.by, [['shop', 'お店に依頼'], ['self', '自分で作業']]) : ''}
+          ? `${kinds}${canSelf(f.type) ? segs('', '作業した人', 'by', f.by, [['shop', 'お店に依頼'], ['self', '自分で作業']]) : ''}
       <label class="f"><span>日付</span><input type="date" id="f-date" data-f="date" value="${esc(f.date)}" max="${today()}"></label>
-      ${f.type === 'inspect' ? `<label class="f"><span>次の満了日</span><input type="date" id="f-until" data-f="until" value="${esc(f.until)}"></label>` : ''}
-      ${txt('title', '内容', `任意（${HINT[f.type]}）`, uniq(mine.filter((x) => x.type === f.type).map((x) => x.title)))}
-      ${num('km', '総走行距離', 'km', `任意${last ? `（直近 ${n0(last)}）` : ''}`)}
-      ${f.type === 'inspect' ? `<h3>法定費用</h3>${costs(LEGAL)}<h3>整備費用</h3>${costs(['parts', 'labor'])}<h3>合計</h3>` : costs(keys)}${num('yen', keys.length ? '合計' : '金額', '円')}
+      ${['inspect', 'insure'].includes(f.type) ? `<label class="f"><span>${f.type === 'insure' ? '満期日' : '次の満了日'}</span><input type="date" id="f-until" data-f="until" value="${esc(f.until)}"></label>` : ''}
+      ${f.src ? `<p class="sub" style="padding:8px 0">家計簿のカテゴリ: ${esc(f.cat || 'なし')}</p>` : ''}
+      ${txt('title', '内容', `任意（${HINT[f.type]}）`, uniq(mine.filter((x) => groupOf(x.type) === groupOf(f.type)).map((x) => x.title)))}
+      ${f.type === 'insure' ? '' : num('km', '総走行距離', 'km', `任意${last ? `（直近 ${n0(last)}）` : ''}`)}
+      ${f.type === 'inspect' ? `<h3>法定費用</h3>${costs(LEGAL)}<h3>整備費用</h3>${costs(['parts', 'labor'])}<h3>合計</h3>` : costs(keys)}${num('yen', keys.length ? '合計' : f.type === 'insure' ? '保険料' : '金額', '円')}
       ${keys.length ? '<p class="sub">内訳が分からないときは、合計だけで構いません。</p>' : ''}
       <div class="pre" id="pre" aria-live="polite">${previewService()}</div>
-      ${txt('place', f.type === 'goods' ? '購入先' : 'お店', '任意', uniq([...mine, ...S.vehicles().flatMap((v) => S.fills(v.id))].map((x) => x.place)))}${txt('memo', 'メモ')}`
+      ${txt('place', { goods: '購入先', insure: '保険会社' }[f.type] || 'お店', '任意', uniq((f.type === 'insure' ? mine.filter((x) => x.type === 'insure') : [...mine.filter((x) => x.type !== 'insure'), ...S.vehicles().flatMap((v) => S.fills(v.id))]).map((x) => x.place)))}${txt('memo', 'メモ')}`
           : `<div class="pre" id="pre" aria-live="polite">${previewService()}</div>`
       }
       ${f.id ? '<button class="btn danger" data-del style="width:100%;margin-top:14px">この記録を削除</button>' : ''}`,
@@ -315,11 +344,33 @@ const sheets = {
   },
   cars: () =>
     `<div class="sh"><button data-close>閉じる</button><h2>乗り物を選ぶ</h2><span></span></div><div class="body">${S.vehicles().map((v) => `<div class="car"><button class="row" data-vehicle="${esc(v.id)}" ${v.id === S.vehicle().id ? 'aria-current="true"' : ''}><svg class="i tick-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span class="mid"><span class="t">${esc(v.name)}</span><span class="s">${TYPE[v.type]}・${counts(v.id)}</span></span></button><button class="link" data-vedit="${esc(v.id)}" aria-label="${esc(v.name)}を変更">変更</button></div>`).join('')}<button class="btn" data-vnew style="width:100%;margin-top:12px">乗り物を追加</button></div>`,
+  book(f) {
+    const p = bookPlan(f),
+      n = p.ready.length,
+      pickers = (r) => `<div class="picks"><select data-kind="${esc(r.id)}" aria-label="種類">${typeOptions(r.type)}</select>${carPick(`data-ride="${esc(r.id)}"`, r.vehicleId, '乗り物を選ぶ')}</div>`,
+      one = (r) => {
+        const what = r.title || r.place || r.cat || '品目なし',
+          why = r.twin ? `${r.near ? `${md(r.twin.date)}に、同じ種類・同じ金額` : '同じ日・同じ金額'}の記録（${TYPES[r.twin.type]}${r.twin.title ? ` ${r.twin.title}` : ''}）があります` : r.gone ? '前に取り込んで、消した記録です' : '';
+        return `<div class="crow"><label><input type="checkbox" data-use="${esc(r.id)}" ${r.use ? 'checked' : ''}><span class="mid"><b class="num">${slash(r.date)}</b> ${esc(what)}<span class="sub">${esc([r.title && r.place, r.cat, r.guess ? '種類は推定' : ''].filter(Boolean).join('・'))}</span></span><b class="num">${n0(r.yen)}円</b></label>
+        ${r.type === 'check' && r.use ? '<p class="warn-t">12か月点検か24か月点検か分かりません。選ばなければ「点検」として取り込みます。</p>' : ''}${why ? `<p class="warn-t">${esc(why)}</p>` : ''}${r.items.length > 1 ? `<p class="sub">同じ日・同じ店の${r.items.length}件をまとめています。${r.items.map((t) => `${esc(t.item || t.names.at(-1) || '品目なし')} ${n0(t.yen)}円`).join('、')} <button class="link" data-cut="${esc(r.id)}">分ける</button></p>` : r.cut ? `<p class="sub">分けた支出です。 <button class="link" data-cut="${esc(r.cut)}">まとめ直す</button></p>` : ''}
+        ${r.use ? pickers(r) : ''}</div>`;
+      };
+    return `<div class="sh"><button data-close>やめる</button><h2>取り込みの確認</h2><button data-ok ${n ? '' : 'disabled'}>取り込む</button></div><div class="body">
+      <div class="pre"><b class="num">${n}件</b>を取り込みます。${p.noCar.length ? `<br><span class="warn-t">乗り物が決まっていない${p.noCar.length}件は、選ぶまで取り込みません。</span>` : ''}${p.have ? `<br><span class="sub">取り込み済みの支出${p.have}件は、除いています。</span>` : ''}${f.book.fuel ? `<br><span class="sub">ガソリン${f.book.fuel}件は、給油の記録と重なるため除いています。</span>` : ''}${f.book.bad ? `<br><span class="sub">返金など、金額や日付を扱えない支出が${f.book.bad}件あります。</span>` : ''}</div>
+      ${p.noCar.length ? `<div class="bulk"><span>決まっていない${p.noCar.length}件を、まとめて</span>${carPick('data-bulk=""', '', '乗り物を選ぶ')}</div>` : ''}
+      ${sections(p).map(({ key, name, note, rows }) => {
+        const on = rows.filter((r) => r.use),
+          left = on.filter((r) => !r.vehicleId);
+        return `<details data-sec="${esc(key)}" ${f.open.has(key) ? 'open' : ''}><summary><span class="mid">${esc(name)}${note ? `<span class="sub">${note}</span>` : ''}</span><span class="num">${on.length === rows.length ? '' : `${on.length} / `}${rows.length}件</span></summary>${
+          f.open.has(key) ? `<div class="btns"><button class="btn" data-all="${esc(key)}">${on.length === rows.length ? 'すべて外す' : 'すべて選ぶ'}</button></div>${left.length && S.vehicles().length > 1 ? `<div class="bulk"><span>乗り物が未定の${left.length}件を</span>${carPick(`data-bulk="${esc(key)}"`, '', '乗り物を選ぶ')}</div>` : ''}${rows.map(one).join('')}` : ''
+        }</details>`;
+      }).join('')}</div>`;
+  },
   confirm: (f) => shell(esc(f.title), `<p style="padding:10px 0">${esc(f.text)}</p>`, esc(f.yes || '')),
 };
 const drawSheet = () => {
   const top = sheetEl.querySelector('.body')?.scrollTop || 0;
-  sheetEl.className = ['fill', 'service'].includes(form.kind) ? '' : 'small';
+  sheetEl.className = ['fill', 'service', 'book'].includes(form.kind) ? '' : 'small';
   sheetEl.innerHTML = sheets[form.kind](form);
   sheetEl.querySelector('.body').scrollTop = top;
 };
@@ -327,7 +378,7 @@ function open(f) {
   form = f;
   drawSheet();
   if (!sheetEl.open) sheetEl.showModal();
-  if (!touch && !['cars', 'service'].includes(f.kind)) $(f.kind === 'vehicle' ? '#f-name' : '#f-km')?.focus();
+  if (!touch && !['cars', 'service', 'book'].includes(f.kind)) $(f.kind === 'vehicle' ? '#f-name' : '#f-km')?.focus();
 }
 function close() {
   form = null;
@@ -363,6 +414,18 @@ async function submit() {
       close();
       draw();
       toastUndo('保存しました', undo);
+    } else if (f.kind === 'book') {
+      const { ready } = bookPlan(f);
+      if (!ready.length) return;
+      const undo = await S.put(ready.map((r) => ({ id: r.id, kind: 'service', data: toData(r) }))),
+        n = (id) => ready.filter((r) => r.vehicleId === id).length;
+      if (!n(S.vehicle().id)) await S.pickVehicle(ready[0].vehicleId);
+      close();
+      hist = 'service';
+      only = '';
+      location.hash = 'history';
+      draw();
+      toastUndo(`${ready.length}件を取り込みました（${S.vehicles().filter((v) => n(v.id)).map((v) => `${v.name} ${n(v.id)}件`).join('、')}）`, undo);
     } else if (f.kind === 'vehicle') {
       const name = f.name.trim();
       if (!name) return fail('名前を入れてください');
@@ -460,6 +523,18 @@ async function receive(file) {
   });
 }
 
+async function receiveBook(file) {
+  const book = readBook(await file.text()),
+    f = { kind: 'book', book, pick: {}, cut: new Set(), open: new Set(['twin']) },
+    p = bookPlan(f);
+  if (p.rows.length) return open(f);
+  open({
+    kind: 'confirm',
+    title: '取り込む支出はありません',
+    text: p.have ? `「車・バイク」の支出${p.have}件は、すべて取り込み済みです。` : `このファイルには、取り込める「車・バイク」の支出がありません。${book.fuel ? `ガソリン${book.fuel}件は、給油の記録と重なるため除いています。` : ''}`,
+  });
+}
+
 // ---------- 操作 ----------
 const acts = {
   // 整備・車検の履歴を見ているときは、その入力から始める
@@ -489,6 +564,12 @@ const acts = {
     only = v;
     draw();
     $(`[data-only="${v}"]`).focus();
+  },
+  // 点検・車検の中の種類
+  insp: (v) => {
+    reshape(form, { type: v });
+    drawSheet();
+    $(`[data-insp="${v}"]`).focus();
   },
   by: (v) => {
     reshape(form, { by: v });
@@ -533,7 +614,7 @@ const acts = {
   vnew: () => open({ kind: 'vehicle', id: null, name: '', type: 'car' }),
   vedit: (id) => open({ ...S.vehicles().find((v) => v.id === id), kind: 'vehicle' }),
   type: (t) => {
-    if (form.kind === 'service') reshape(form, { type: t });
+    if (form.kind === 'service') reshape(form, { type: groupOf(form.type) === t ? form.type : t });
     else form.type = t;
     drawSheet();
     $(`#sheet [data-type="${t}"]`).focus();
@@ -554,9 +635,40 @@ const acts = {
       },
     });
   },
+  // 家計簿の取り込みの確認画面。「分ける」「まとめ直す」と、見出しごとの選択
+  cut: (id) => {
+    if (!form.cut.delete(id)) form.cut.add(id);
+    delete form.pick[id];
+    drawSheet();
+  },
+  all: (key) => {
+    const { rows } = sections(bookPlan(form)).find((x) => x.key === key),
+      use = !rows.every((r) => r.use);
+    rows.forEach((r) => choose(r.id, { use }));
+    drawSheet();
+    $(`[data-all="${CSS.escape(key)}"]`)?.focus();
+  },
   export: () => guard(() => send(phone)),
   share: () => guard(() => send(true)),
 };
+const choose = (id, o) => {
+  form.pick[id] = { ...form.pick[id], ...o };
+};
+// 確認画面で、取り込むか・種類・乗り物を選び直す
+function rechoose(el) {
+  const { use, kind, ride, bulk } = el.dataset;
+  if (use) choose(use, { use: el.checked });
+  else if (kind) choose(kind, { type: el.value });
+  else if (ride) choose(ride, { vehicleId: el.value });
+  else if (el.value) {
+    const p = bookPlan(form),
+      rows = bulk ? sections(p).find((x) => x.key === bulk).rows : p.rows;
+    rows.filter((r) => r.use && !r.vehicleId).forEach((r) => choose(r.id, { vehicleId: el.value }));
+  }
+  drawSheet();
+  const id = use || kind || ride;
+  if (id) $(`#sheet [data-${use ? 'use' : kind ? 'kind' : 'ride'}="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+}
 document.addEventListener('click', (e) => {
   const el = e.target.closest('button');
   if (!el) return;
@@ -564,13 +676,15 @@ document.addEventListener('click', (e) => {
   if (k) run(() => acts[k](el.dataset[k]));
 });
 document.addEventListener('change', (e) => {
-  if (e.target.id !== 'file') return;
+  const fn = { file: receive, book: receiveBook }[e.target.id];
+  if (!fn) return;
   const [file] = e.target.files;
   e.target.value = '';
-  if (file) run(() => receive(file));
+  if (file) run(() => fn(file));
 });
 sheetEl.addEventListener('input', (e) => {
   const k = e.target.dataset.f;
+  if (form?.kind === 'book') rechoose(e.target);
   if (!k) return;
   const num = ['km', 'litres', 'yen', ...Object.keys(COSTS)].includes(k);
   if (k === 'vehicleId') {
@@ -603,6 +717,19 @@ sheetEl.addEventListener('input', (e) => {
   if (form.kind !== 'fill') return;
   $('#pre').innerHTML = preview();
 });
+// 見出しを開いたときに、その中身を描く
+sheetEl.addEventListener(
+  'toggle',
+  (e) => {
+    const k = e.target.dataset.sec;
+    if (k === undefined || form?.kind !== 'book' || form.open.has(k) === e.target.open) return;
+    if (e.target.open) form.open.add(k);
+    else form.open.delete(k);
+    drawSheet();
+    [...sheetEl.querySelectorAll('details')].find((x) => x.dataset.sec === k)?.querySelector('summary').focus({ preventScroll: true });
+  },
+  true,
+);
 sheetEl.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || !e.target.matches('input:not([type=checkbox])')) return;
   e.preventDefault();
