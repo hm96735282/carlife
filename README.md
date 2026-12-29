@@ -3,7 +3,8 @@
 
 - `docs/` 公開する画面（素のJavaScript）。`js/fuel.js` 燃費の計算、`js/pack.js` 書き出しと統合、`js/store.js` 保存、`js/charts.js` グラフ、`js/app.js` 画面
 - `build.py` 画面のファイルを変えたら実行し、`docs/sw.js` を作り直す
-- `tests/` `npm test`（計算と統合）、`python3 tests/e2e.py`（ブラウザでの通し確認。playwright が必要）
+- **外部と通信する機能や、外部から読み込む部品は入れない。** 家計簿アプリと同じ場所に置くため、互いの保存データを読めてしまう。CSPで禁じ、`tests/offline.test.mjs` で確かめる
+- `tests/` `npm test`（計算、統合、外部通信がないこと。`build.py` からも実行される）、`python3 tests/e2e.py`（ブラウザでの通し確認。playwright が必要）
 
 燃費は満タン法。満タンでない給油は次の満タンに合算し、記録漏れをはさむ区間は計算しない。
 家計簿アプリと同じ場所に公開すると、保存場所がブラウザ内で共有されるため、データベース名は `carlife`、画面の保存分の名前は `carlife-` で始める。

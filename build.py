@@ -1,5 +1,5 @@
-"""docs/ の中身から sw.js を作る。画面のファイルを変えたら、必ず実行する: python3 build.py"""
-import hashlib, json
+"""docs/ の中身から sw.js を作り、テストを通す。画面のファイルを変えたら、必ず実行する: python3 build.py"""
+import hashlib, json, subprocess, sys
 from pathlib import Path
 
 docs = Path(__file__).parent / "docs"
@@ -34,3 +34,4 @@ self.addEventListener('fetch', (e) => {{
     encoding="utf-8",
 )
 print("sw.js", digest)
+sys.exit(subprocess.run(["npm", "test", "--silent"], cwd=docs.parent).returncode)
