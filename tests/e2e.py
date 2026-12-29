@@ -1,5 +1,5 @@
 """ブラウザでの通し確認。playwright が必要: python3 tests/e2e.py [ブラウザのパス]"""
-import functools, http.server, sys, tempfile, threading, time
+import re, functools, http.server, sys, tempfile, threading, time
 from datetime import date, timedelta
 from pathlib import Path
 root = Path(__file__).parent.parent
@@ -40,9 +40,10 @@ def car(g, v): g.click('[data-cars]'); g.click(f'#sheet [data-vehicle="{v}"]'); 
 def export(g):
     go(g, "settings")
     with g.expect_download() as d: g.click("section [data-export]")
+    assert re.fullmatch(r"カーライフ記録-(スマホ|PC)-\d{4}-\d\d-\d\d-\d{4}\.json", d.value.suggested_filename), d.value.suggested_filename
     g.wait_for_timeout(100); return d.value.path()
 def load(g, f):
-    go(g, "settings"); g.set_input_files("#file", {"name": "a.json", "mimeType": "application/json", "buffer": Path(f).read_bytes()}); g.wait_for_timeout(150)
+    go(g, "settings"); g.set_input_files("#file", {"name": "給油記録-PC-2026-12-01-0900.json", "mimeType": "application/json", "buffer": Path(f).read_bytes()}); g.wait_for_timeout(150)
 day = lambda n: (date.today() - timedelta(days=n)).isoformat()
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=sys.argv[1] if len(sys.argv) > 1 else None)
