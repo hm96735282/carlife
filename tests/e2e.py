@@ -117,6 +117,16 @@ with sync_playwright() as p:
             if busy: y.click("[data-new]"); y.fill("#f-km", "150"); until(lambda: y.evaluate("caches.keys()") == ["carlife-test1" + SW.split("CACHE = PREFIX + '")[1].split("'")[0]]); y.wait_for_timeout(500); eq((has(), y.input_value("#f-km")), (0, "150"), "入力中は切り替えない"); y.click("[data-close]")
             until(has); y.wait_for_selector("[data-edit]"); eq(y.locator("[data-edit]").count(), 1, "更新後の記録")
     finally: (root / "docs/sw.js").write_text(SW); PAGE["add"] = ""; z.close()
+    # CSV（Shift_JIS・新しい順）を確かめてから取り込む。読み直しても増えず、取り消せる
+    z, y = page(b, viewport={"width": 390, "height": 844}); y.goto(U + "#settings"); y.wait_for_selector("#csv", state="attached")
+    head = "日付,オドメーター(km),走行距離(km),給油量(L),給油金額(円),単価(円/L),燃費(km/L)\r\n"
+    def csv(t, enc="cp932"): go(y, "settings"); y.set_input_files("#csv", {"name": "a.csv", "mimeType": "text/csv", "buffer": (head + t).encode(enc)}); y.wait_for_timeout(150)
+    body = '2026/6/10,"8,700",300,6.5,1105,170,46.2\r\n2026/5/20,8400,200,abc,700,170,50\r\n2026/5/1,8200,200,8,1360,170,50\r\n2026/4/20,8000,200,4,680,170,\r\n2026/4/1,7800,,7,1190,170,\r\n'
+    csv(body); y.select_option("#f-vehicleId", "v-bike"); t = y.inner_text("#sheet"); assert "4件を「バイク」" in t and "読めない行が1件" in t and "abc" in t, t; y.screenshot(path=out / "sp-csv.png")
+    y.click('[data-show="all"]'); eq(y.locator(".crow").count(), 5, "行数"); y.locator(".crow").nth(1).locator('[data-pick$=":full"]').click(); assert "50.0 km/L" in y.locator(".crow").nth(1).inner_text(); y.locator(".crow").nth(1).locator('[data-pick$=":full"]').click()
+    y.click("[data-ok]"); y.wait_for_timeout(200); eq(y.locator("[data-edit]").count(), 4, "CSVの取り込み"); assert "バイク" in y.inner_text(".top"); assert "33.3 km/L" in y.inner_text("#main"); y.click("#toast button"); y.wait_for_timeout(150); eq(y.locator("[data-edit]").count(), 0, "取り込みの取り消し")
+    csv(body, "utf-8-sig"); y.click("[data-ok]"); y.wait_for_timeout(200); csv(body); assert "0件を" in y.inner_text("#sheet") and y.is_disabled("[data-ok]"), "読み直し"; y.click("[data-close]")
+    csv("2026/7/1,9000,300,6,,,50\r\n"); y.click("[data-ok]"); y.wait_for_timeout(200); assert "金額なし" in y.inner_text("#main"); y.locator("[data-edit]").first.click(); y.fill("#f-memo", "x"); y.click("[data-ok]"); y.wait_for_selector("#sheet", state="hidden"); go(y, "analysis"); assert "NaN" not in y.inner_text("#main"); z.close()
     # ブラウザの設定（CSP）が、外部への通信を実際に止める
     x = b.new_page(); x.goto(U)
     eq(x.evaluate("fetch('https://example.invalid/').then(()=>'通った',()=>new Promise(r=>setTimeout(()=>r(window.v),100)))") if x.evaluate("addEventListener('securitypolicyviolation',e=>{window.v=e.effectiveDirective})") is None else None, "connect-src", "CSP"); x.close()

@@ -6,14 +6,14 @@ export const sortFills = (a) => [...a].sort((x, y) => (x.date !== y.date ? (x.da
 export function economy(list) {
   let from = null,
     litres = 0,
-    yen = 0,
+    yen = 0, // 金額の分からない給油をはさむと null
     prev = null;
   return sortFills(list).map((f) => {
     const wrong = !!prev && f.odo <= prev.odo,
       r = { ...f, dist: prev && !f.missed && !wrong ? f.odo - prev.odo : null, kmL: null, wrong };
     if (f.missed || wrong) from = null;
     litres += f.litres;
-    yen += f.yen;
+    yen = yen === null || !f.yen ? null : yen + f.yen;
     if (f.full) {
       if (from) Object.assign(r, { span: f.odo - from.odo, used: litres, cost: yen, kmL: (f.odo - from.odo) / litres });
       from = f;
@@ -30,12 +30,13 @@ export function summary(rows, since = '') {
   const inR = rows.filter((r) => r.date >= since),
     ok = inR.filter((r) => r.kmL),
     sum = (a, k) => a.reduce((t, r) => t + (r[k] || 0), 0),
-    span = sum(ok, 'span');
+    span = sum(ok, 'span'),
+    priced = ok.filter((r) => r.cost);
   return {
     rows: inR,
     ok,
     avg: span ? span / sum(ok, 'used') : null,
-    perKm: span ? sum(ok, 'cost') / span : null,
+    perKm: priced.length ? sum(priced, 'cost') / sum(priced, 'span') : null,
     dist: sum(inR, 'dist'),
     yen: sum(inR, 'yen'),
     litres: sum(inR, 'litres'),
@@ -101,5 +102,5 @@ export function parseForm(f, list, today) {
   else if (f.km !== '' && lo && odo <= lo.odo) err = `前回（${md(lo.date)}）の${km(lo.odo)} kmより大きい値にしてください`;
   else if (f.km !== '' && hi && odo >= hi.odo) err = `次の記録（${md(hi.date)}）の${km(hi.odo)} kmより小さい値にしてください`;
   else if (f.km !== '' && others.some((x) => x.date === f.date && x.odo === odo)) err = '同じ日に、同じ総走行距離の記録があります';
-  return { data, err, ok: !err && Number(f.km) > 0 && data.litres > 0 && data.yen > 0 };
+  return { data, err, ok: !err && Number(f.km) > 0 && data.litres > 0 && (data.yen > 0 || (!!f.free && f.yen === '')) };
 }

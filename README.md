@@ -1,7 +1,7 @@
 # 給油記録
 車とバイクの給油を記録し、燃費を分析するWebアプリ。記録は端末のブラウザ内だけに保存し、外部には送らない。
 
-- `docs/` 公開する画面（素のJavaScript）。`js/fuel.js` 燃費の計算、`js/pack.js` 書き出しと統合、`js/store.js` 保存、`js/charts.js` グラフ、`js/app.js` 画面
+- `docs/` 公開する画面（素のJavaScript）。`js/fuel.js` 燃費の計算、`js/pack.js` 書き出しと統合、`js/csv.js` CSVの読み取りと確認、`js/store.js` 保存、`js/charts.js` グラフ、`js/app.js` 画面
 - `build.py` 画面のファイルを変えたら実行し、`docs/sw.js` を作り直す
 - **外部と通信する機能や、外部から読み込む部品は入れない。** 家計簿アプリと同じ場所に置くため、互いの保存データを読めてしまう。CSPで禁じ、`tests/offline.test.mjs` で確かめる
 - `tests/` `npm test`（計算、統合、外部通信がないこと。`build.py` からも実行される）、`python3 tests/e2e.py`（ブラウザでの通し確認。playwright が必要）
