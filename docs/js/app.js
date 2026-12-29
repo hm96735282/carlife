@@ -41,7 +41,6 @@ let form = null, // 開いている入力画面 { kind: 'fill' | 'service' | 've
   range = '1y',
   hist = 'fill', // 履歴に出すもの。給油（fill）と整備・車検（service）
   only = '', // 整備・車検の履歴を、1つの種類に絞る
-  distBy = 'month', // 走行距離のグラフを、月別（month）と年別（year）のどちらで出すか
   drawnOn = today(),
   stale = false, // 入力中に、別の画面で記録が変わった
   timer;
@@ -168,7 +167,11 @@ const views = {
       perMonth = dist.days ? (dist.total / dist.days) * (365.25 / 12) : null,
       // 何年分も並ぶときは、目盛りに年も入れる
       tick = (d, plain) => (range === 'all' ? `${d.slice(2, 4)}/${+d.slice(5, 7)}` : plain),
-      bars = distBy === 'year' ? byYear(distances(fills).months).map((y) => ({ v: y.km, l: `${y.year}年`, t: `${y.year}年${y.part ? '（一部の期間）' : ''}`, part: y.part })) : dist.months.map((m) => ({ v: m.km, l: tick(m.month, `${+m.month.slice(5)}月`), t: `${ym(m.month)}${m.part ? '（一部の期間）' : ''}`, part: m.part })),
+      // 走行距離は、全期間なら年ごと、それ以外は月ごと。記録が1年分だけのときは、棒が1本になるので月ごと
+      years = range === 'all' ? byYear(dist.months) : [],
+      yearly = years.length > 1,
+      distName = `${yearly ? '年' : '月'}ごとの走行距離`,
+      bars = yearly ? years.map((y) => ({ v: y.km, l: `${y.year}年`, t: `${y.year}年${y.part ? '（一部の期間）' : ''}`, part: y.part })) : dist.months.map((m) => ({ v: m.km, l: tick(m.month, `${+m.month.slice(5)}月`), t: `${ym(m.month)}${m.part ? '（一部の期間）' : ''}`, part: m.part })),
       best = [...s.ok].sort((a, b) => b.kmL - a.kmL),
       mon = new Map();
     if (s.rows.length) {
@@ -193,7 +196,7 @@ const views = {
     return `${top}${segs('', '期間', 'range', range, [['3m', '3か月'], ['1y', '1年'], ['all', '全期間']])}
     <section class="card tiles four num">${tile('平均燃費', `${n1(s.avg)} km/L`)}${tile('1kmあたり', `${n1(s.perKm)}円`)}${tile('走行距離', `${n0(dist.total)} km`)}${tile('給油代', `${n0(s.yen)}円`)}</section>
     <section class="card">${head('燃費の推移', '点線は平均')}${svg('c1', '燃費の推移')}${best.length > 1 ? `<p class="sub num" style="margin-top:8px">最高は${slash(best[0].date)}の${n1(best[0].kmL)} km/L、最低は${slash(best.at(-1).date)}の${n1(best.at(-1).kmL)} km/Lです。</p>` : ''}</section>
-    <section class="card">${head('走行距離', 'km')}<p class="num" style="margin-bottom:10px"><span class="sub">1か月あたり平均</span> <b style="font-size:1.35rem">${perMonth === null ? '–' : n0(perMonth)} km</b></p>${segs('', '走行距離のまとめ方', 'dist', distBy, [['month', '月別'], ['year', '年別（全期間）']])}${svg('c4', '走行距離')}
+    <section class="card">${head(distName, 'km')}<p class="num" style="margin-bottom:10px"><span class="sub">1か月あたり平均</span> <b style="font-size:1.35rem">${perMonth === null ? '–' : n0(perMonth)} km</b></p>${svg('c4', distName)}
       <p class="sub" style="margin-top:8px">給油と給油の間の距離を日数で割り振った推定です。記録漏れの区間も含みます。${bars.some((b) => b.part) ? '薄い棒は、記録がその期間の一部だけのものです。' : ''}</p></section>
     <div class="half"><section class="card">${head('月ごとの給油代', '円')}${svg('c3', '月ごとの給油代')}</section><section class="card">${head('ガソリン単価の推移', '円/L')}${svg('c2', 'ガソリン単価の推移')}</section></div>`;
   },
@@ -508,12 +511,6 @@ const acts = {
   range: (v) => {
     range = v;
     draw();
-  },
-  dist: (v) => {
-    distBy = v;
-    const y = scrollY;
-    draw();
-    scrollTo(0, y);
   },
   close,
   ok: submit,
