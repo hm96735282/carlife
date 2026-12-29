@@ -94,6 +94,8 @@ function checkOf(s) {
   if (!m12 && !m24 && !/点検/.test(s)) return null;
   return m12 === m24 ? 'check' : m12 ? 'check12' : 'check24';
 }
+// 整備ではない支出。カテゴリの名前と、カテゴリが「車・バイク」だけの支出の品目に使う
+const road = (s) => (/駐車|駐輪/.test(s) ? 'park' : /高速(料金|代|道路)|有料道路|通行料|ETC/i.test(s) ? 'toll' : null);
 const hit = (s) => (/車検/.test(s) ? 'inspect' : checkOf(s) || RULES.find(([, re]) => re.test(s))?.[0]);
 const COST = [
   ['tax', /重量税/],
@@ -116,10 +118,12 @@ export function classify(t) {
   // 車検以外で払った保険。購入時の自賠責保険料もここに入れる
   if (/保険/.test(all)) return { type: 'insure', cost: null };
   if (bought) return { type: 'unsorted', cost };
+  const way = names.map(road).find(Boolean);
+  if (way) return { type: way, cost };
   if (/工具|用品/.test(all)) return { type: 'goods', cost };
   // 駐車場や税金などは、品目に「車検」などの言葉があっても推定しない
   if (names.length && !/整備|修理|メンテ|部品|工賃/.test(all)) return { type: 'unsorted', cost };
-  const g = hit(norm(t.item)) || hit(norm(t.memo));
+  const g = (!names.length && road(norm(t.item))) || hit(norm(t.item)) || hit(norm(t.memo));
   if (g) return { type: g, cost, guess: true };
   return cost === 'parts' ? { type: 'goods', cost, guess: true, weak: true } : { type: 'unsorted', cost, weak: true };
 }
@@ -177,6 +181,11 @@ function gather(list) {
 }
 
 const gap = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+// 家計簿のカテゴリの名前に合う種類。未分類の記録を付け替えるときの、はじめの案に使う
+export const suggest = (cat) => {
+  const { type } = classify({ names: cat.split(' › '), marks: [], item: '', memo: '' });
+  return type === 'unsorted' ? '' : type;
+};
 // 取り込む記録の案を作る。画面で選び直すたびに、最初から作り直す
 //   services: 今ある整備の記録（すべての乗り物）、booked: 前に取り込んだ支出のID → 今もあるか（true）、消したか（false）
 //   pick: 記録ごとの選び直し { type, vehicleId, use }、cut: まとめずに分ける記録のID
@@ -212,11 +221,12 @@ export function plan(book, vehicles, services, booked, pick = {}, cut = new Set(
       near: false,
     };
   });
-  // 手で入れた記録と同じものか。先に同じ日のものを当て、残りを近い日のものと比べる
+  // 手で入れた記録と同じものか。駐車場と高速料金は、同じ金額が何日も続くことが多いので、同じ日だけを比べる。
+  // 先に同じ日のものを当て、残りを近い日のものと比べる
   const match = (near) => {
     for (const r of rows) {
       if (r.twin) continue;
-      const x = hand.find((y) => !used.has(y.id) && y.yen === r.yen && (!r.vehicleId || y.vehicleId === r.vehicleId) && (near ? y.type === r.type && gap(y.date, r.date) <= 7 : y.date === r.date));
+      const x = hand.find((y) => !used.has(y.id) && y.yen === r.yen && (!r.vehicleId || y.vehicleId === r.vehicleId) && (near ? y.type === r.type && !['park', 'toll'].includes(r.type) && gap(y.date, r.date) <= 7 : y.date === r.date));
       if (!x) continue;
       used.add(x.id);
       r.twin = x;

@@ -1,8 +1,8 @@
 // 画面と操作。計算は fuel.js、保存は store.js、書き出しの形は pack.js
-import { plan, readBook, toData } from './book.js';
+import { plan, readBook, suggest, toData } from './book.js';
 import { chart } from './charts.js';
 import { before, byYear, digits, distances, economy, monthly, parseForm, summary, twinOf } from './fuel.js';
-import { COSTS, GROUPS, INSPECTS, LEGAL, TYPES, canSelf, costKeys, daysTo, expiry, groupOf, parseService, reshape, rest, sortServices, total } from './service.js';
+import { COSTS, GROUPS, INSPECTS, LEGAL, TYPES, canSelf, costKeys, daysTo, expiry, groupOf, noOdo, parseService, reshape, rest, sortServices, total } from './service.js';
 import * as S from './store.js';
 
 const $ = (s) => document.querySelector(s),
@@ -41,8 +41,8 @@ const icon = (k) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path
 let form = null, // 開いている入力画面 { kind: 'fill' | 'service' | 'vehicle' | 'book' | 'confirm', ... }
   range = '1y',
   metric = 'km', // 分析で比べるもの。METRICS のどれか
-  hist = 'fill', // 履歴に出すもの。給油（fill）と整備・車検（service）
-  only = '', // 整備・車検の履歴を、1つの種類に絞る
+  hist = 'fill', // 履歴に出すもの。給油（fill）と整備・費用（service）
+  only = '', // 整備・費用の履歴を、1つの種類に絞る
   drawnOn = today(),
   stale = false, // 入力中に、別の画面で記録が変わった
   timer;
@@ -136,7 +136,7 @@ function row(r, all) {
   return `<button class="row" data-edit="${esc(r.id)}"><span class="mid"><span class="t">${md(r.date)}　${esc(r.place || '店名なし')}</span><span class="s num">${n2(r.litres)} L・${r.yen ? `${n0(r.yen)}円（${unit(r)}円/L）` : '金額なし'}</span>${twinOf(all, r) ? '<span class="s warn-t">同じ内容の記録があります</span>' : ''}</span><span class="amt num">${r.kmL ? `${n1(r.kmL)} km/L` : '–'}<small${r.wrong ? ' class="warn-t"' : ''}>${r.kmL ? `${n0(r.span)} km` : why}</small></span></button>`;
 }
 // 給油と整備の件数。整備は、あるときだけ出す
-const counts = (id) => `給油${S.fills(id).length}件${S.services(id).length ? `・整備${S.services(id).length}件` : ''}`;
+const counts = (id) => `給油${S.fills(id).length}件${S.services(id).length ? `・整備など${S.services(id).length}件` : ''}`;
 const total0 = () => S.count() + S.serviceCount();
 const yenOf = (v) => (v === null ? '金額なし' : `${n0(v)}円`);
 function serviceRow(x) {
@@ -159,11 +159,11 @@ function cats(list) {
     const o = m.get(x.cat || 'カテゴリなし') || { n: 0, yen: 0 };
     m.set(x.cat || 'カテゴリなし', { n: o.n + 1, yen: o.yen + (x.yen || 0) });
   }
-  return `<section class="card"><h2>家計簿のカテゴリごとの内訳</h2>${[...m].sort((a, b) => b[1].n - a[1].n).map(([k, o]) => `<p class="cat"><span>${esc(k)}</span><span class="num">${o.n}件・${n0(o.yen)}円</span></p>`).join('')}</section>`;
+  return `<section class="card"><h2>家計簿のカテゴリごとの内訳</h2>${[...m].sort((a, b) => b[1].n - a[1].n).map(([k, o]) => `<p class="cat"><span>${esc(k)}<span class="sub num">${o.n}件・${n0(o.yen)}円</span></span><button class="link" data-retype="${esc(k)}">種類を付ける</button></p>`).join('')}</section>`;
 }
 const recent = () => {
   const list = sortServices(S.services(S.vehicle().id));
-  return list.length ? `<section class="card"><header><h2>最近の整備・車検</h2><button class="link" data-go="history:service">すべて見る</button></header>${list.slice(-3).reverse().map(serviceRow).join('')}</section>` : '';
+  return list.length ? `<section class="card"><header><h2>最近の整備・費用</h2><button class="link" data-go="history:service">すべて見る</button></header>${list.slice(-3).reverse().map(serviceRow).join('')}</section>` : '';
 };
 const empty = () => `<section class="card empty"><p>${esc(S.vehicle().name)}の給油記録はまだありません。</p><button class="btn pri" data-new style="margin-top:14px">最初の給油を入力</button></section>`;
 function notices() {
@@ -191,14 +191,14 @@ const views = {
     <section class="card"><header><h2>最近の給油</h2><button class="link" data-go="history:fill">すべて見る</button></header>${all.slice(-3).reverse().map((r) => row(r, list)).join('')}</section>${recent()}`;
   },
   history() {
-    const top = `${header('履歴')}${segs('', '履歴の種類', 'hist', hist, [['fill', '給油'], ['service', '整備・車検']])}`;
+    const top = `${header('履歴')}${segs('', '履歴の種類', 'hist', hist, [['fill', '給油'], ['service', '整備・費用']])}`;
     if (hist === 'service') {
       const list = sortServices(S.services(S.vehicle().id)).reverse(),
         have = Object.keys(GROUPS).filter((k) => list.some((x) => groupOf(x.type) === k)),
         now = have.includes(only) ? only : '',
         months = new Map();
       for (const x of list) if (!now || groupOf(x.type) === now) months.set(x.date.slice(0, 7), [...(months.get(x.date.slice(0, 7)) || []), x]);
-      if (!list.length) return `${top}<section class="card empty"><p>${esc(S.vehicle().name)}の整備・車検の記録はまだありません。</p><button class="btn pri" data-new style="margin-top:14px">最初の記録を入力</button></section>`;
+      if (!list.length) return `${top}<section class="card empty"><p>${esc(S.vehicle().name)}の整備・費用の記録はまだありません。</p><button class="btn pri" data-new style="margin-top:14px">最初の記録を入力</button></section>`;
       return `${top}${due()}${have.length > 1 ? `<div class="chips" role="group" aria-label="種類で絞る">${[['', 'すべて'], ...have.map((k) => [k, GROUPS[k]])].map(([k, l]) => `<button class="chip" data-only="${k}" aria-pressed="${k === now}">${l}</button>`).join('')}</div>` : ''}${now === 'unsorted' ? cats(list.filter((x) => x.type === now)) : ''}${[...months].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${n0(a.reduce((s, x) => s + (x.yen || 0), 0))}円</span></div><section class="card" style="padding-block:4px">${a.map(serviceRow).join('')}</section>`).join('')}`;
     }
     const list = S.fills(S.vehicle().id),
@@ -256,7 +256,7 @@ const views = {
     return `<h1>設定</h1>${notices()}<div class="half"><section class="card"><h2>乗り物</h2><p class="sub">押すと、名前や種類を変えられます。</p>${S.vehicles().map((v) => `<button class="row" data-vedit="${esc(v.id)}"><span class="mid"><span class="t">${esc(v.name)}</span><span class="s">${TYPE[v.type]}・${counts(v.id)}</span></span><span class="link" style="margin:0;min-height:0">変更</span></button>`).join('')}<button class="btn" data-vnew style="margin-top:8px">乗り物を追加</button></section>
     <div><section class="card"><h2>ファイルに書き出す</h2><p class="sub gap">記録はこの端末の中だけにあります。すべての記録を1つのファイルにして、もう一方の端末への受け渡しと、消えたときの控えに使います。<br>${savedAt ? `最後の書き出し: ${when(savedAt)}${n ? '（そのあとに変更あり）' : ''}` : 'まだ書き出していません。'}</p><div class="btns"><button class="btn pri" data-export>書き出す</button>${!phone && navigator.canShare?.({ files: [new File(['{}'], 'a.json', { type: 'application/json' })] }) ? '<button class="btn" data-share>AirDropなどで送る</button>' : ''}</div>${phone ? '<p class="sub" style="margin-top:10px">「iCloud Drive」に保存すると、記録がiCloudに送られます。端末内だけに置くときは「このiPhone内」を選んでください。</p>' : ''}</section>
     <section class="card"><h2>ファイルを読み込む</h2><p class="sub gap">今の記録に統合します。同じ記録を両方で直したときは、後から直した方が残ります。同じファイルを何度読み込んでも、二重にはなりません。</p><label class="btn" tabindex="0">ファイルを選ぶ<input type="file" id="file" accept=".json,application/json" hidden></label></section>
-    <section class="card"><h2>家計簿から取り込む</h2><p class="sub gap">家計簿アプリで書き出したファイル（.json）から、「車・バイク」の支出を取り込みます。洗車、オイル交換、物品購入、点検・車検、保険などに分けた案を、確かめてから取り込みます。前に取り込んだ支出は、二重になりません。</p><label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="book" accept=".json,application/json" hidden></label></section></div></div>`;
+    <section class="card"><h2>家計簿から取り込む</h2><p class="sub gap">家計簿アプリで書き出したファイル（.json）から、「車・バイク」の支出を取り込みます。洗車、オイル交換、物品購入、点検・車検、保険、駐車場、高速料金などに分けた案を、確かめてから取り込みます。前に取り込んだ支出は、二重になりません。</p><label class="btn" tabindex="0">家計簿のファイルを選ぶ<input type="file" id="book" accept=".json,application/json" hidden></label></section></div></div>`;
   },
 };
 const paint = () => {
@@ -296,9 +296,9 @@ function previewService() {
   const left = rest(data);
   return `<span class="sub">合計</span> <b class="num">${yenOf(data.yen)}</b>${left ? `<br><span class="sub num">${left > 0 ? `内訳に入っていない分が${n0(left)}円あります` : `内訳の合計より${n0(-left)}円少ない金額です（値引きなど）`}</span>` : ''}${warn.map((w) => `<br><span class="warn-t">${esc(w)}</span>`).join('')}`;
 }
-const recSeg = (f) => (f.id ? '' : segs('', '記録の種類', 'rec', f.kind, [['fill', '給油'], ['service', '整備・車検']]));
+const recSeg = (f) => (f.id ? '' : segs('', '記録の種類', 'rec', f.kind, [['fill', '給油'], ['service', '整備・費用']]));
 const carSelect = (f) => (S.vehicles().length > 1 ? `<label class="f" style="border:0"><span>乗り物</span><select id="f-vehicleId" data-f="vehicleId">${S.vehicles().map((v) => `<option value="${esc(v.id)}" ${v.id === f.vehicleId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : '');
-const HINT = { wash: '手洗い、洗車機など', oil: '銘柄、量など', tire: '銘柄、サイズなど', parts: 'ワイパー、電池など', goods: '買った物', inspect: '交換した部品など', check12: '交換した部品など', check24: '交換した部品など', check: '点検の内容など', insure: '任意保険、自賠責など', other: '修理など', unsorted: '' };
+const HINT = { wash: '手洗い、洗車機など', oil: '銘柄、量など', tire: '銘柄、サイズなど', parts: 'ワイパー、電池など', goods: '買った物', inspect: '交換した部品など', check12: '交換した部品など', check24: '交換した部品など', check: '点検の内容など', insure: '任意保険、自賠責など', park: '用事など', toll: '区間など', other: '修理など', unsorted: '' };
 const parsed = () => parseForm(form, S.fills(form.vehicleId), today());
 function preview() {
   const { data, err, ok } = parsed(),
@@ -317,9 +317,10 @@ function preview() {
   );
 }
 const carPick = (attr, now, none) => `<select ${attr} aria-label="乗り物"><option value="">${none}</option>${S.vehicles().map((v) => `<option value="${esc(v.id)}" ${v.id === now ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select>`;
-const typeOptions = (now) => {
+const sameCat = (cat) => S.allServices().filter((x) => x.type === 'unsorted' && (x.cat || 'カテゴリなし') === cat);
+const typeOptions = (now, unsorted = true) => {
   const opt = (k) => `<option value="${k}" ${k === now ? 'selected' : ''}>${k === 'check' ? '点検（どちらか不明）' : TYPES[k]}</option>`;
-  return Object.keys(GROUPS).map((k) => (k === 'inspect' ? `<optgroup label="${GROUPS[k]}">${INSPECTS.filter((x) => x !== 'check' || now === x).map(opt).join('')}</optgroup>` : opt(k))).join('');
+  return Object.keys(GROUPS).filter((k) => unsorted || k !== 'unsorted').map((k) => (k === 'inspect' ? `<optgroup label="${GROUPS[k]}">${INSPECTS.filter((x) => x !== 'check' || now === x).map(opt).join('')}</optgroup>` : opt(k))).join('');
 };
 const bookPlan = (f) => plan(f.book, S.vehicles(), S.allServices(), S.booked(), f.pick, f.cut);
 // 確認画面の見出し。重なりそうなものを先に、未分類は家計簿のカテゴリごとに分けて最後に出す
@@ -359,21 +360,22 @@ const sheets = {
       costs = (ks) => ks.map((k) => num(k, COSTS[k], '円', '任意')).join(''),
       last = Math.max(0, ...[...S.fills(f.vehicleId), ...S.services(f.vehicleId)].filter((x) => x.id !== f.id).map((x) => x.odo || 0)),
       chips = `<div class="chips" role="group" aria-label="種類">${Object.entries(GROUPS).filter(([k]) => k !== 'unsorted' || f.src).map(([k, l]) => `<button class="chip" data-type="${k}" aria-pressed="${k === groupOf(f.type)}">${l}</button>`).join('')}</div>`,
+      quick = ['park', 'toll'].includes(f.type), // 日付と金額だけで済むように、金額を先に置く
       kinds = INSPECTS.includes(f.type) ? `${segs('', '点検・車検の種類', 'insp', f.type, INSPECTS.filter((k) => k !== 'check').map((k) => [k, TYPES[k]]))}${f.type === 'check' ? '<p class="warn-t gap">12か月点検か24か月点検かが決まっていません。分かれば選んでください。</p>' : ''}` : '';
     return shell(
-      f.id ? '整備・車検を直す' : '整備・車検を入力',
+      f.id ? '整備・費用を直す' : '整備・費用を入力',
       `${recSeg(f)}${carSelect(f)}${chips}${
         f.type
           ? `${kinds}${canSelf(f.type) ? segs('', '作業した人', 'by', f.by, [['shop', 'お店に依頼'], ['self', '自分で作業']]) : ''}
       <label class="f"><span>日付</span><input type="date" id="f-date" data-f="date" value="${esc(f.date)}" max="${today()}"></label>
       ${['inspect', 'insure'].includes(f.type) ? `<label class="f"><span>${f.type === 'insure' ? '満期日' : '次の満了日'}</span><input type="date" id="f-until" data-f="until" value="${esc(f.until)}"></label>` : ''}
       ${f.src ? `<p class="sub" style="padding:8px 0">家計簿のカテゴリ: ${esc(f.cat || 'なし')}</p>` : ''}
-      ${txt('title', '内容', `任意（${HINT[f.type]}）`, uniq(mine.filter((x) => groupOf(x.type) === groupOf(f.type)).map((x) => x.title)))}
-      ${f.type === 'insure' ? '' : num('km', '総走行距離', 'km', `任意${last ? `（直近 ${n0(last)}）` : ''}`)}
-      ${f.type === 'inspect' ? `<h3>法定費用</h3>${costs(LEGAL)}<h3>整備費用</h3>${costs(['parts', 'labor'])}<h3>合計</h3>` : costs(keys)}${num('yen', keys.length ? '合計' : f.type === 'insure' ? '保険料' : '金額', '円')}
+      ${quick ? num('yen', '金額', '円') : ''}${txt('title', f.type === 'toll' ? '区間' : '内容', `任意（${HINT[f.type]}）`, uniq(mine.filter((x) => groupOf(x.type) === groupOf(f.type)).map((x) => x.title)))}
+      ${noOdo(f.type) ? '' : num('km', '総走行距離', 'km', `任意${last ? `（直近 ${n0(last)}）` : ''}`)}
+      ${f.type === 'inspect' ? `<h3>法定費用</h3>${costs(LEGAL)}<h3>整備費用</h3>${costs(['parts', 'labor'])}<h3>合計</h3>` : costs(keys)}${quick ? '' : num('yen', keys.length ? '合計' : f.type === 'insure' ? '保険料' : '金額', '円')}
       ${keys.length ? '<p class="sub">内訳が分からないときは、合計だけで構いません。</p>' : ''}
       <div class="pre" id="pre" aria-live="polite">${previewService()}</div>
-      ${txt('place', { goods: '購入先', insure: '保険会社' }[f.type] || 'お店', '任意', uniq((f.type === 'insure' ? mine.filter((x) => x.type === 'insure') : [...mine.filter((x) => x.type !== 'insure'), ...S.vehicles().flatMap((v) => S.fills(v.id))]).map((x) => x.place)))}${txt('memo', 'メモ')}`
+      ${txt('place', { goods: '購入先', insure: '保険会社', park: '駐車場', toll: '支払先' }[f.type] || 'お店', '任意', uniq((noOdo(f.type) ? mine.filter((x) => x.type === f.type) : [...mine.filter((x) => !noOdo(x.type)), ...S.vehicles().flatMap((v) => S.fills(v.id))]).map((x) => x.place)))}${txt('memo', 'メモ')}`
           : `<div class="pre" id="pre" aria-live="polite">${previewService()}</div>`
       }
       ${f.id ? '<button class="btn danger" data-del style="width:100%;margin-top:14px">この記録を削除</button>' : ''}`,
@@ -388,6 +390,15 @@ const sheets = {
   },
   cars: () =>
     `<div class="sh"><button data-close>閉じる</button><h2>乗り物を選ぶ</h2><span></span></div><div class="body">${S.vehicles().map((v) => `<div class="car"><button class="row" data-vehicle="${esc(v.id)}" ${v.id === S.vehicle().id ? 'aria-current="true"' : ''}><svg class="i tick-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span class="mid"><span class="t">${esc(v.name)}</span><span class="s">${TYPE[v.type]}・${counts(v.id)}</span></span></button><button class="link" data-vedit="${esc(v.id)}" aria-label="${esc(v.name)}を変更">変更</button></div>`).join('')}<button class="btn" data-vnew style="width:100%;margin-top:12px">乗り物を追加</button></div>`,
+  // 未分類の記録に、家計簿のカテゴリごとにまとめて種類を付ける。すべての乗り物が対象
+  retype(f) {
+    const rows = S.vehicles().map((v) => [v.name, sameCat(f.cat).filter((x) => x.vehicleId === v.id).length]).filter(([, n]) => n);
+    return shell(
+      '種類を付ける',
+      `<p class="gap">未分類の「${esc(f.cat)}」を、まとめて次の種類に変えます。<br><span class="sub num">${rows.map(([v, n]) => `${esc(v)} ${n}件`).join('、')}</span></p><div class="picks" style="margin-left:0;grid-template-columns:1fr"><select id="f-to" data-f="to" aria-label="種類"><option value="">種類を選ぶ</option>${typeOptions(f.to, false)}</select></div><p class="err" id="pre" aria-live="polite" style="min-height:1.6em"></p>`,
+      '変える',
+    );
+  },
   book(f) {
     const p = bookPlan(f),
       n = p.ready.length,
@@ -458,6 +469,15 @@ async function submit() {
       close();
       draw();
       toastUndo('保存しました', undo);
+    } else if (f.kind === 'retype') {
+      if (!f.to) return fail('種類を選んでください');
+      const items = sameCat(f.cat).map(({ id, ...data }) => ({ id, kind: 'service', data: { ...data, type: f.to } }));
+      if (!items.length) return close();
+      const undo = await S.put(items);
+      only = S.services(S.vehicle().id).some((x) => x.type === 'unsorted') ? 'unsorted' : groupOf(f.to);
+      close();
+      draw();
+      toastUndo(`${items.length}件を「${TYPES[f.to]}」に変えました`, undo);
     } else if (f.kind === 'book') {
       const { ready } = bookPlan(f);
       if (!ready.length) return;
@@ -544,7 +564,7 @@ function nothingNew(p) {
   open({
     kind: 'confirm',
     title: p.fills + p.services ? '新しい内容はありません' : '記録のないファイルです',
-    text: p.fills + p.services ? `${from}の給油記録${p.fills}件${p.services ? `と整備・車検の記録${p.services}件` : ''}は、すべてこの端末に反映済みです。この端末の記録は、給油${S.count()}件${S.serviceCount() ? `、整備・車検${S.serviceCount()}件` : ''}です。` : `${from}には、記録が入っていません。別の日時のファイルを選んでください。`,
+    text: p.fills + p.services ? `${from}の給油記録${p.fills}件${p.services ? `と整備・費用の記録${p.services}件` : ''}は、すべてこの端末に反映済みです。この端末の記録は、給油${S.count()}件${S.serviceCount() ? `、整備・費用${S.serviceCount()}件` : ''}です。` : `${from}には、記録が入っていません。別の日時のファイルを選んでください。`,
   });
 }
 async function receive(file) {
@@ -553,7 +573,7 @@ async function receive(file) {
   const fills = p.rows.filter((r) => r.kind === 'fill').length,
     services = p.rows.filter((r) => r.kind === 'service').length,
     cars = p.rows.length - fills - services,
-    parts = [fills && `給油記録${fills}件`, services && `整備・車検の記録${services}件`, cars && `乗り物の設定${cars}件`].filter(Boolean);
+    parts = [fills && `給油記録${fills}件`, services && `整備・費用の記録${services}件`, cars && `乗り物の設定${cars}件`].filter(Boolean);
   open({
     kind: 'confirm',
     title: '読み込みますか？',
@@ -581,7 +601,7 @@ async function receiveBook(file) {
 
 // ---------- 操作 ----------
 const acts = {
-  // 整備・車検の履歴を見ているときは、その入力から始める
+  // 整備・費用の履歴を見ているときは、その入力から始める
   new: () => open(route() === 'history' && hist === 'service' ? newService(only) : newFill()),
   rec: (k) => {
     if (k === form.kind) return;
@@ -609,6 +629,7 @@ const acts = {
     draw();
     $(`[data-only="${v}"]`).focus();
   },
+  retype: (cat) => open({ kind: 'retype', cat, to: suggest(cat) }),
   // 点検・車検の中の種類
   insp: (v) => {
     reshape(form, { type: v });
@@ -667,7 +688,7 @@ const acts = {
     if (form.kind === 'service') reshape(form, { type: groupOf(form.type) === t ? form.type : t });
     else form.type = t;
     drawSheet();
-    $(`#sheet [data-type="${t}"]`).focus();
+    $(!touch && ['park', 'toll'].includes(t) ? '#f-yen' : `#sheet [data-type="${t}"]`).focus();
   },
   vdel: () => {
     const { id } = form,
