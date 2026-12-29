@@ -9,9 +9,16 @@ export const GROUPS = { ...Object.fromEntries(Object.entries(TYPES).filter(([k])
 export const noOdo = (type) => ['insure', 'park', 'toll', 'license'].includes(type);
 // 車にもバイクにも限らない「共通」の記録（vehicleId が空）にできる種類。共通の記録は、どの乗り物の履歴にも出す
 export const canShare = (type) => type === 'license';
-// 履歴と入力の画面では、整備（fix）と費用（cost）に分ける
-export const SIDES = { fix: '整備', cost: '費用' };
+// 整備（fix）と、整備ではない費用（cost）。入力の画面はこの2つに分ける
+export const SIDES = { fix: '整備', cost: 'そのほかの費用' };
 export const sideOf = (type) => (['goods', 'insure', 'park', 'toll', 'license', 'unsorted'].includes(type) ? 'cost' : 'fix');
+// 履歴の2つのページ。同じ記録を、目的に合わせて見せる
+//   fix: いつ、何を、何kmで整備したか。cost: 何にいくら払ったか。金額のある整備と給油（type は fuel）も入れる
+export const PAGES = { fix: '整備', cost: '費用' };
+export function pageList(page, services, fills) {
+  if (page === 'fix') return sortServices(services.filter((x) => sideOf(x.type) === 'fix'));
+  return sortServices([...services.filter((x) => sideOf(x.type) === 'cost' || x.yen > 0), ...fills.filter((f) => f.yen > 0).map((f) => ({ ...f, type: 'fuel' }))]);
+}
 const hasUntil = (type) => ['inspect', 'insure'].includes(type);
 // 金額の内訳。分からないものは null とし、0円と区別する
 export const COSTS = { insurance: '自賠責保険料', tax: '重量税', stamp: '印紙代', parts: '部品代', labor: '工賃' };

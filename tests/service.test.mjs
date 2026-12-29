@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { packRecords, unpackRecords } from '../docs/js/pack.js';
-import { expiry, parseService, reshape, rest, total } from '../docs/js/service.js';
+import { expiry, pageList, parseService, reshape, rest, total } from '../docs/js/service.js';
 const form = (o) => ({ id: null, vehicleId: 'v', type: 'oil', by: 'shop', date: '2026-02-01', title: '', km: '', yen: '', insurance: '', tax: '', stamp: '', parts: '', labor: '', auto: true, until: '', place: '', memo: '', ...o });
 const p = (o, s = [], f = []) => parseService(form(o), s, f, '2026-12-31');
 test('内訳を入れると合計が出る', () => { const f = form({ parts: '5000', labor: '1800' }); total(f); assert.equal(f.yen, '6800'); assert.equal(rest(p(f).data), 0); assert.equal(p({ parts: '500' }).data.yen, 500); });
@@ -20,3 +20,7 @@ test('点検・保険を記録できる。満了日と満期日は、車検と�
 test('取り込んだ記録を直しても、元の支出との対応が残る', () => assert.deepEqual(p({ src: ['a'], cat: '整備' }).data.src, ['a']));
 test('駐車場と高速料金は、日付と金額だけで記録でき、書き出しは版5になる', () => { const { data, err, warn } = p({ type: 'toll', yen: '1320', km: '5' }); assert.deepEqual([err, warn, data.yen, data.odo], ['', [], 1320, null]); const t = packRecords([v, { ...s(), data }]); assert.equal(JSON.parse(t).version, 5); assert.equal(unpackRecords(t).records.length, 2); });
 test('共通の記録は免許・講習だけに許し、書き出しは版6になる', () => { assert.match(p({ vehicleId: '' }).err, /乗り物/); const { data, err } = p({ type: 'license', vehicleId: '', yen: '3000' }); assert.equal(err, ''); const t = packRecords([v, { ...s(), data }]); assert.equal(JSON.parse(t).version, 6); assert.equal(unpackRecords(t).records[1].data.vehicleId, ''); assert.throws(() => unpackRecords(packRecords([v, s({ vehicleId: '' })]))); });
+test('整備と費用のページ。金額のある整備と給油は費用にも出し、金額のない整備は整備だけに出す', () => {
+  const x = (id, type, yen) => ({ id, type, yen, date: '2026-01-01' }), list = [x('a', 'oil', 5000), x('b', 'wash', null), x('c', 'wash', 0), x('d', 'park', null), x('e', 'goods', 300)], fills = [x('f', undefined, 4000), x('g', undefined, 0)], ids = (k) => pageList(k, list, fills).map((y) => y.id).join('');
+  assert.deepEqual([ids('fix'), ids('cost')], ['abc', 'adef']); assert.equal(pageList('cost', [], fills)[0].type, 'fuel');
+});
