@@ -23,6 +23,7 @@ def add(g, d, km, l, y, full=True):
     if not full: g.uncheck("#f-full")
     g.click("[data-ok]"); g.wait_for_selector("#sheet", state="hidden")
 def go(g, v): g.click(f'#nav a[href="#{v}"]'); g.wait_for_timeout(80)
+def car(g, v): g.click('[data-cars]'); g.click(f'#sheet [data-vehicle="{v}"]'); g.wait_for_selector('#sheet', state='hidden')
 def export(g):
     go(g, "settings")
     with g.expect_download() as d: g.click("section [data-export]")
@@ -41,20 +42,32 @@ with sync_playwright() as p:
     for i in range(14): add(g, day(300 - i * 21), 10000 + i * 480 + (i % 4) * 25, 30 + (i % 3), 5000 + i * 20)
     eq(g.locator("svg .dot").count(), 13, "点の数"); g.screenshot(path=out / "pc-home.png")
     # バイクは別に集計される
-    g.click('[data-vehicle="v-bike"]'); g.wait_for_selector(".empty")
+    car(g, 'v-bike'); g.wait_for_selector(".empty")
     add(g, day(40), 5000, 10, 1700); add(g, day(20), 5200, 4, 700, False); add(g, day(10), 5500, 6, 1000)
     eq(g.inner_text(".big"), "50.0km/L", "少量給油の合算")
     g.reload(); g.wait_for_selector(".big"); eq(g.inner_text(".big"), "50.0km/L", "再読み込み後")
+    # 矢印で前後の乗り物へ。入力画面で選び直した乗り物に保存される
+    g.click('[data-step="1"]'); g.wait_for_timeout(80); assert "愛車" in g.inner_text(".top"); g.click('[data-step="-1"]'); g.wait_for_timeout(80); assert "通勤バイク" in g.inner_text(".top")
+    g.click("[data-new]"); g.fill("#f-km", "99999"); g.select_option("#f-vehicleId", "v-car"); eq(g.input_value("#f-km"), "99999", "選び直しても入力は残る"); assert "15," in g.get_attribute("#f-km", "placeholder") or "16," in g.get_attribute("#f-km", "placeholder"), "前回の距離"; g.click("[data-close]"); g.wait_for_timeout(100)
+    # 選んだ乗り物は、どの画面でも、開き直しても、そのまま
+    title = lambda: g.inner_text(".top h1")
+    def same(name):
+        for v in ["history", "analysis", "home"]: go(g, v); assert name in title(), (v, title())
+        g.click("[data-new]"); assert name in g.inner_text("#f-vehicleId option:checked"), "入力画面"; g.click("[data-close]")
+        g.reload(); g.wait_for_selector(".top"); assert name in title(), "開き直し"
+        n = c.new_page(); n.goto(U + "#analysis"); n.wait_for_selector(".top"); assert name in n.inner_text(".top h1"), "別の画面で開く"; n.close()
+    assert "愛車" in title(), "入力画面での切り替え"; same("愛車"); go(g, "analysis"); g.click('[data-step="1"]'); g.wait_for_timeout(80); same("通勤バイク")
+    g.click("[data-cars]"); g.screenshot(path=out / "pc-cars.png"); g.click("[data-close]")
     # 追加・削除・元に戻す
     go(g, "settings"); g.click("[data-vnew]"); g.fill("#f-name", "代車"); g.click("[data-ok]"); g.wait_for_timeout(100); eq(g.locator("[data-vedit]").count(), 3, "台数")
     g.locator("[data-vedit]").nth(2).click(); g.click("[data-vdel]"); g.click("[data-ok]"); g.wait_for_timeout(100); eq(g.locator("[data-vedit]").count(), 2, "削除後")
-    go(g, "history"); g.click('[data-vehicle="v-bike"]'); g.wait_for_timeout(80); g.locator("[data-edit]").first.click(); g.screenshot(path=out / "pc-form.png"); g.click("[data-del]"); g.wait_for_timeout(100); eq(g.locator("[data-edit]").count(), 2, "記録の削除")
+    go(g, "history"); car(g, 'v-bike'); g.wait_for_timeout(80); g.locator("[data-edit]").first.click(); g.screenshot(path=out / "pc-form.png"); g.click("[data-del]"); g.wait_for_timeout(100); eq(g.locator("[data-edit]").count(), 2, "記録の削除")
     g.click("#toast button"); g.wait_for_timeout(150); eq(g.locator("[data-edit]").count(), 3, "元に戻す")
-    go(g, "analysis"); g.click('[data-vehicle="v-car"]'); g.wait_for_timeout(80); g.screenshot(path=out / "pc-analysis.png", full_page=True); go(g, "settings"); g.screenshot(path=out / "pc-settings.png")
+    go(g, "analysis"); car(g, 'v-car'); g.wait_for_timeout(80); g.screenshot(path=out / "pc-analysis.png", full_page=True); go(g, "settings"); g.screenshot(path=out / "pc-settings.png")
     # スマートフォンへ渡し、両方で直して統合する
     f1 = export(g); c2, m = page(b, viewport={"width": 390, "height": 844}, user_agent=IPHONE, has_touch=True); m.goto(U); m.wait_for_selector(".empty"); load(m, f1); m.click("[data-ok]"); m.wait_for_timeout(200)
     assert "通勤バイク" in m.inner_text("#main"); load(m, f1); assert "17件" in m.inner_text("#sheet"); m.click("[data-close]")
-    go(m, "home"); m.click('[data-vehicle="v-bike"]'); m.wait_for_timeout(80); eq(m.inner_text(".big"), "50.0km/L", "渡した後")
+    go(m, "home"); car(m, 'v-bike'); m.wait_for_timeout(80); eq(m.inner_text(".big"), "50.0km/L", "渡した後")
     add(m, day(2), 5700, 5, 850); eq(m.inner_text(".big"), "40.0km/L", "スマホで追加"); g.click('#nav a[href="#home"]'); add(g, day(1), 18000, 31, 5300)
     f2, f3 = export(m), export(g); load(g, f2); g.click("[data-ok]"); g.wait_for_timeout(150); load(m, f3); m.click("[data-ok]"); m.wait_for_timeout(150)
     counts = lambda q: [x for x in q.locator("[data-vedit] .s").all_inner_texts()]
@@ -62,6 +75,7 @@ with sync_playwright() as p:
     for v in ["home", "history", "analysis", "settings"]:
         go(m, v); m.screenshot(path=out / f"sp-{v}.png", full_page=v == "analysis"); eq(m.evaluate("document.documentElement.scrollWidth-innerWidth"), 0, "横はみ出し")
     m.set_viewport_size({"width": 340, "height": 700}); eq(m.evaluate("document.documentElement.scrollWidth-innerWidth"), 0, "340pxでの横はみ出し"); m.set_viewport_size({"width": 390, "height": 844})
+    go(m, "home"); m.click("[data-cars]"); m.screenshot(path=out / "sp-cars.png"); m.click("[data-close]")
     m.click("[data-new]"); m.fill("#f-km", "5650"); m.fill("#f-litres", "５"); m.fill("#f-unit", "170"); assert "大きい値" in m.inner_text("#pre"); m.click("[data-ok]"); assert m.is_visible("#sheet"); m.fill("#f-km", "5900"); m.screenshot(path=out / "sp-form.png"); m.click("[data-close]")
     # 消した記録は、控えのファイルから戻せる
     go(m, "history"); m.locator("[data-edit]").first.click(); m.click("[data-del]"); m.wait_for_timeout(100); n = m.locator("[data-edit]").count(); load(m, f2); assert "消した記録を戻しますか" in m.inner_text("#sheet"); m.screenshot(path=out / "sp-restore.png"); m.click("[data-ok]"); m.wait_for_timeout(150); go(m, "history"); eq(m.locator("[data-edit]").count(), n + 1, "消した記録を戻す")
@@ -73,7 +87,7 @@ with sync_playwright() as p:
     s = c.new_page(); s.add_init_script("const o=indexedDB.open.bind(indexedDB);indexedDB.open=(...a)=>{const q=o(...a),w={};q.onsuccess=()=>setTimeout(()=>{w.result=q.result;w.onsuccess()},700);return w}")
     s.goto(U + "#home"); s.evaluate("location.hash='history';document.dispatchEvent(new Event('visibilitychange'));dispatchEvent(new Event('resize'))"); s.wait_for_timeout(200)
     assert "読み込んでいます" in s.inner_text("#main") and "まだありません" not in s.inner_text("#main"), "読み込み中の表示"
-    s.wait_for_selector("[data-edit]"); s.click('[data-vehicle="v-car"]'); s.wait_for_timeout(100); eq(s.locator("[data-edit]").count(), 15, "読み込み後の件数"); s.close()
+    s.wait_for_selector("[data-edit]"); car(s, 'v-car'); s.wait_for_timeout(100); eq(s.locator("[data-edit]").count(), 15, "読み込み後の件数"); s.close()
     # 閉じて起動し直しても、記録が残っている
     with tempfile.TemporaryDirectory() as d:
         for i in range(2):

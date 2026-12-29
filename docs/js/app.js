@@ -75,9 +75,11 @@ async function run(fn) {
 // ---------- 画面 ----------
 const segs = (cls, label, attr, now, list) =>
   `<div class="seg ${cls}" role="group" aria-label="${label}">${list.map(([k, l]) => `<button data-${attr}="${esc(k)}" aria-pressed="${k === now}">${esc(l)}</button>`).join('')}</div>`;
-const switcher = (attr = 'vehicle', now = S.vehicle().id) => {
-  const v = S.vehicles();
-  return v.length > 1 ? segs('veh', '乗り物', attr, now, v.map((x) => [x.id, x.name])) : '';
+// 画面の上の見出し。左右の矢印で次の乗り物へ、名前を押すと一覧が開く
+const header = (page) => {
+  const many = S.vehicles().length > 1,
+    arrow = (n, d, l) => (many ? `<button data-step="${n}" aria-label="${l}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg></button>` : '<span></span>');
+  return `<div class="top">${arrow(-1, 'M15 5l-7 7 7 7', '前の乗り物')}<button class="name" data-cars aria-haspopup="dialog"><h1><span>${esc(S.vehicle().name)}</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></h1><small>${page}</small></button>${arrow(1, 'M9 5l7 7-7 7', '次の乗り物')}</div>`;
 };
 const eco = (ok) => ok.map((r) => ({ v: r.kmL, l: md(r.date), t: slash(r.date) }));
 function row(r, all) {
@@ -97,7 +99,7 @@ const views = {
   home() {
     const list = S.fills(S.vehicle().id),
       all = economy(list),
-      top = `<h1>ホーム</h1>${notices()}${switcher()}`;
+      top = `${header('ホーム')}${notices()}`;
     if (!all.length) return top + empty();
     const y = summary(all, since(12)),
       m = summary(all, since(1)),
@@ -116,11 +118,11 @@ const views = {
       const k = r.date.slice(0, 7);
       g.set(k, [...(g.get(k) || []), r]);
     });
-    return `<h1>履歴</h1>${switcher()}${g.size ? '' : empty()}${[...g].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${n0(a.reduce((s, r) => s + r.yen, 0))}円</span></div><section class="card" style="padding-block:4px">${a.map((r) => row(r, list)).join('')}</section>`).join('')}`;
+    return `${header('履歴')}${g.size ? '' : empty()}${[...g].map(([k, a]) => `<div class="day"><span>${ym(k)}</span><span class="sub num">${n0(a.reduce((s, r) => s + r.yen, 0))}円</span></div><section class="card" style="padding-block:4px">${a.map((r) => row(r, list)).join('')}</section>`).join('')}`;
   },
   analysis() {
     const all = economy(S.fills(S.vehicle().id)),
-      top = `<h1>分析</h1>${switcher()}`;
+      top = `${header('分析')}`;
     if (!all.length) return top + empty();
     const s = summary(all, { '3m': since(3), '1y': since(12), all: '' }[range]),
       best = [...s.ok].sort((a, b) => b.kmL - a.kmL),
@@ -201,7 +203,7 @@ const sheets = {
       places = [...new Set(S.vehicles().flatMap((v) => S.fills(v.id).map((x) => x.place)))].filter(Boolean);
     return shell(
       f.id ? '給油を直す' : '給油を入力',
-      `${switcher('fveh', f.vehicleId)}${segs('', '距離の入れ方', 'mode', f.mode, [['odo', '総走行距離'], ['trip', '前回からの距離']])}
+      `${S.vehicles().length > 1 ? `<label class="f" style="border:0"><span>乗り物</span><select id="f-vehicleId" data-f="vehicleId">${S.vehicles().map((v) => `<option value="${esc(v.id)}" ${v.id === f.vehicleId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : ''}${segs('', '距離の入れ方', 'mode', f.mode, [['odo', '総走行距離'], ['trip', '前回からの距離']])}
       ${num('km', f.mode === 'odo' ? '総走行距離' : '前回から', 'km', f.mode === 'odo' && p ? `前回 ${nk(p.odo)}` : '')}${num('litres', '給油量', 'L')}${num('unit', '単価', '円/L')}${num('yen', '金額', '円')}
       <div class="pre" id="pre" aria-live="polite">${preview()}</div>
       ${chk('full', '満タンにした')}${chk('missed', '前回との間に、記録していない給油がある')}
@@ -217,10 +219,13 @@ const sheets = {
       ${f.id && S.vehicles().length > 1 ? '<button class="btn danger" data-vdel style="width:100%">この乗り物を削除</button>' : ''}`,
     );
   },
+  cars: () =>
+    `<div class="sh"><button data-close>閉じる</button><h2>乗り物を選ぶ</h2><span></span></div><div class="body">${S.vehicles().map((v) => `<div class="car"><button class="row" data-vehicle="${esc(v.id)}" ${v.id === S.vehicle().id ? 'aria-current="true"' : ''}><svg class="i tick-i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg><span class="mid"><span class="t">${esc(v.name)}</span><span class="s">${TYPE[v.type]}・給油${S.fills(v.id).length}件</span></span></button><button class="link" data-vedit="${esc(v.id)}" aria-label="${esc(v.name)}を変更">変更</button></div>`).join('')}<button class="btn" data-vnew style="width:100%;margin-top:12px">乗り物を追加</button></div>`,
   confirm: (f) => shell(esc(f.title), `<p style="padding:10px 0">${esc(f.text)}</p>`, esc(f.yes || '')),
 };
 const drawSheet = () => {
   const top = sheetEl.querySelector('.body')?.scrollTop || 0;
+  sheetEl.className = form.kind === 'fill' ? '' : 'small';
   sheetEl.innerHTML = sheets[form.kind](form);
   sheetEl.querySelector('.body').scrollTop = top;
 };
@@ -228,7 +233,7 @@ function open(f) {
   form = f;
   drawSheet();
   if (!sheetEl.open) sheetEl.showModal();
-  if (!touch) $(f.kind === 'vehicle' ? '#f-name' : '#f-km')?.focus();
+  if (!touch && f.kind !== 'cars') $(f.kind === 'vehicle' ? '#f-name' : '#f-km')?.focus();
 }
 function close() {
   form = null;
@@ -240,7 +245,7 @@ const fail = (msg) => {
 };
 let busy = false; // 保存ボタンを続けて押しても、二重に入れない
 async function submit() {
-  if (busy || (form.kind === 'confirm' && !form.fn)) return;
+  if (busy || form.kind === 'cars' || (form.kind === 'confirm' && !form.fn)) return;
   busy = true;
   try {
     const f = form;
@@ -354,9 +359,18 @@ const acts = {
   go: (v) => {
     location.hash = v;
   },
+  cars: () => open({ kind: 'cars' }),
   vehicle: async (id) => {
     await S.pickVehicle(id);
+    close();
     draw();
+  },
+  step: async (n) => {
+    const v = S.vehicles(),
+      i = v.findIndex((x) => x.id === S.vehicle().id);
+    await S.pickVehicle(v[(i + Number(n) + v.length) % v.length].id);
+    draw();
+    $(`[data-step="${n}"]`)?.focus();
   },
   range: (v) => {
     range = v;
@@ -364,11 +378,6 @@ const acts = {
   },
   close,
   ok: submit,
-  fveh: (id) => {
-    if (form.place === lastPlace(form.vehicleId)) form.place = lastPlace(id);
-    form.vehicleId = id;
-    drawSheet();
-  },
   mode: (m) => {
     if (m !== form.mode && form.km !== '') {
       const p = before(S.fills(form.vehicleId), form)?.odo || 0,
@@ -426,6 +435,23 @@ sheetEl.addEventListener('input', (e) => {
   const k = e.target.dataset.f;
   if (!k) return;
   const num = ['km', 'litres', 'unit', 'yen'].includes(k);
+  if (k === 'vehicleId') {
+    if (!form.id && form.place === lastPlace(form.vehicleId)) form.place = lastPlace(e.target.value);
+    form.vehicleId = e.target.value;
+    drawSheet();
+    $('#f-vehicleId').focus();
+    // 新しい入力で選び直したら、保存せずに閉じても、ほかの画面もその乗り物にそろえる。
+    // 記録を直しているときは、保存して移したときにそろえる
+    if (!form.id) {
+      const id = e.target.value;
+      run(async () => {
+        await S.pickVehicle(id);
+        if (form) stale = true;
+        else draw();
+      });
+    }
+    return;
+  }
   form[k] = e.target.type === 'checkbox' ? e.target.checked : num ? digits(e.target.value) : e.target.value;
   if (form.kind !== 'fill') return;
   if (num && k !== 'km') {
