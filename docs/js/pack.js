@@ -1,18 +1,24 @@
 // 書き出しファイルの形と、統合のしかた。画面や保存に依存しない
-// 版2から、金額が分からない給油（yen が0）を持てる。版1のアプリは読み込まずに更新を案内する
-export const VERSION = 2;
+import { COSTS, TYPES } from './service.js';
+
+// 版2から、金額が分からない給油（yen が0）を持てる。版3から、整備と車検の記録を持てる。
+// 必要な版だけを書くので、古いアプリは、読めないファイルのときだけ更新を案内する
+export const VERSION = 3;
 const text = (v, n) => typeof v === 'string' && v.length <= n;
 const day = (s) => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 const pos = (v) => Number.isFinite(v) && v > 0;
+const cost = (v) => v === null || (Number.isSafeInteger(v) && v >= 0);
 const CHECK = {
   vehicle: (d) => text(d.name, 40) && d.name.trim() !== '' && ['car', 'bike'].includes(d.type) && Number.isFinite(d.order),
   fill: (d) =>
     text(d.vehicleId, 200) && day(d.date) && pos(d.odo) && pos(d.litres) && (d.yen === 0 || pos(d.yen)) && typeof d.full === 'boolean' && typeof d.missed === 'boolean' && text(d.place, 200) && text(d.memo, 2000),
+  service: (d) =>
+    text(d.vehicleId, 200) && Object.hasOwn(TYPES, d.type) && day(d.date) && ['shop', 'self'].includes(d.by) && text(d.title, 200) && (d.odo === null || pos(d.odo)) && cost(d.yen) && Object.keys(COSTS).every((k) => cost(d[k])) && (d.until === '' || day(d.until)) && text(d.place, 200) && text(d.memo, 2000),
 };
 const strip = ({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted });
 
 export const packRecords = (records, createdAt = Date.now()) =>
-  JSON.stringify({ app: 'carlife', version: records.some((r) => r.kind === 'fill' && r.data.yen === 0) ? 2 : 1, createdAt, records: records.map(strip) });
+  JSON.stringify({ app: 'carlife', version: records.some((r) => r.kind === 'service') ? 3 : records.some((r) => r.kind === 'fill' && r.data.yen === 0) ? 2 : 1, createdAt, records: records.map(strip) });
 
 export function unpackRecords(s) {
   let j = null;
@@ -26,7 +32,7 @@ export function unpackRecords(s) {
   const ok = (r) =>
     r && text(r.id, 200) && r.id && Object.hasOwn(CHECK, r.kind) && r.data && typeof r.data === 'object' && Number.isSafeInteger(r.updatedAt) && r.updatedAt >= 0 && CHECK[r.kind](r.data);
   const cars = new Set(j.records.filter((r) => r?.kind === 'vehicle').map((r) => r.id));
-  if (!j.records.every(ok) || !j.records.every((r) => r.kind !== 'fill' || cars.has(r.data.vehicleId)))
+  if (!j.records.every(ok) || !j.records.every((r) => r.kind === 'vehicle' || cars.has(r.data.vehicleId)))
     throw new Error('ファイルの内容が壊れています。もう一度書き出してください');
   return { createdAt: j.createdAt, records: j.records.map(strip) };
 }
