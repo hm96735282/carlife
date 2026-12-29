@@ -601,12 +601,12 @@ const sheets = {
       ].filter(Boolean);
     return `<div class="sh"><button data-close>やめる</button><h2>家計簿に渡す</h2><button data-ok ${rows.length ? '' : 'disabled'}>作る</button></div><div class="body">
       <label class="f"><span>この日から</span><input type="date" id="f-from" data-f="from" value="${esc(f.from)}" max="${today()}"></label>
-      <p class="sub gap">家計簿に車の支出を手で入れていた期間は、含めないでください。日付や金額が少しでも違うと、同じ支出が二重に入ります。</p>
+      <p class="sub gap">家計簿に車の支出を手で入れていた期間は、含めないでください。同じ金額で日付が3日以内のものは家計簿で確認が出ますが、金額が違うものなどは二重に入ります。</p>
       <div class="pre"><b class="num">${n}件</b>の記録を渡します。合計 <span class="num">${n0(yen)}円</span>${rows.length > n ? `<br><span class="sub">車検の法定費用や、部品代と工賃を分けるため、家計簿では${rows.length}件になります。</span>` : ''}</div>
       ${out.length ? `<h3>渡さないもの</h3>${out.map((t) => `<p class="sub">${t}</p>`).join('')}` : ''}
       ${sums.length ? `<h3>家計簿でのカテゴリ（「車・バイク」の中）</h3>${sums.map((o) => `<p class="cat"><span>${esc(o.name)}</span><span class="num">${o.n}件・${n0(o.yen)}円</span></p>`).join('')}` : ''}
-      <h3>家計簿アプリでの手順</h3><ol class="steps"><li>設定の「CSVで入れる」で、作ったファイルを選びます。「知らない列（集計タグ、記録ID）は読みません」と出ますが、そのまま進めて大丈夫です。</li><li>「確かめてほしい」に出た支出は、もう家計簿にあるかもしれないものです。同じものなら、選ばずに取り込んでください。</li><li>「カテゴリが家計簿にありません」と出たら、家計簿で「車・バイク」の中にその名前のカテゴリを作り、同じファイルを読み直してください。</li></ol>
-      <p class="sub">次からも同じ日から渡して大丈夫です。取り込み済みの支出は、二重になりません。ただし、渡したあとにここで日付・金額・内容・お店を直した記録や、消した記録は、家計簿にある前の支出を消してください。</p></div>`;
+      <h3>家計簿アプリでの手順</h3><ol class="steps"><li>設定の「CSVで入れる」で、作ったファイルを選びます。</li><li>「家計簿にない支出のカテゴリ」が出たら、新しく足すか、今あるカテゴリに入れるかを選びます。</li><li>「確かめてほしい」に出た支出は、もう家計簿にあるかもしれないものです。同じものなら、選ばずに取り込んでください。</li></ol>
+      <p class="sub">次からも同じ日から渡してください。取り込み済みの支出は二重にならず、ここで直した記録は、家計簿でも直ります。分け方が変わってなくなった支出は、家計簿の「消す」に出ます。</p><p class="sub">消した記録、金額を空にした記録、日付を「この日から」より前に直した記録は、家計簿に残ります。家計簿で消してください。</p></div>`;
   },
   confirm: (f) => shell(esc(f.title), `<p style="padding:10px 0">${esc(f.text)}</p>`, esc(f.yes || '')),
 };
