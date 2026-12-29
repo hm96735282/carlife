@@ -53,7 +53,7 @@ with sync_playwright() as p:
     go(g, "analysis"); g.click('[data-vehicle="v-car"]'); g.wait_for_timeout(80); g.screenshot(path=out / "pc-analysis.png", full_page=True); go(g, "settings"); g.screenshot(path=out / "pc-settings.png")
     # スマートフォンへ渡し、両方で直して統合する
     f1 = export(g); c2, m = page(b, viewport={"width": 390, "height": 844}, user_agent=IPHONE, has_touch=True); m.goto(U); m.wait_for_selector(".empty"); load(m, f1); m.click("[data-ok]"); m.wait_for_timeout(200)
-    assert "通勤バイク" in m.inner_text("#main"); load(m, f1); assert "新しい内容はありません" in m.inner_text("#toast")
+    assert "通勤バイク" in m.inner_text("#main"); load(m, f1); assert "17件" in m.inner_text("#sheet"); m.click("[data-close]")
     go(m, "home"); m.click('[data-vehicle="v-bike"]'); m.wait_for_timeout(80); eq(m.inner_text(".big"), "50.0km/L", "渡した後")
     add(m, day(2), 5700, 5, 850); eq(m.inner_text(".big"), "40.0km/L", "スマホで追加"); g.click('#nav a[href="#home"]'); add(g, day(1), 18000, 31, 5300)
     f2, f3 = export(m), export(g); load(g, f2); g.click("[data-ok]"); g.wait_for_timeout(150); load(m, f3); m.click("[data-ok]"); m.wait_for_timeout(150)
@@ -63,6 +63,23 @@ with sync_playwright() as p:
         go(m, v); m.screenshot(path=out / f"sp-{v}.png", full_page=v == "analysis"); eq(m.evaluate("document.documentElement.scrollWidth-innerWidth"), 0, "横はみ出し")
     m.set_viewport_size({"width": 340, "height": 700}); eq(m.evaluate("document.documentElement.scrollWidth-innerWidth"), 0, "340pxでの横はみ出し"); m.set_viewport_size({"width": 390, "height": 844})
     m.click("[data-new]"); m.fill("#f-km", "5650"); m.fill("#f-litres", "５"); m.fill("#f-unit", "170"); assert "大きい値" in m.inner_text("#pre"); m.click("[data-ok]"); assert m.is_visible("#sheet"); m.fill("#f-km", "5900"); m.screenshot(path=out / "sp-form.png"); m.click("[data-close]")
+    # 消した記録は、控えのファイルから戻せる
+    go(m, "history"); m.locator("[data-edit]").first.click(); m.click("[data-del]"); m.wait_for_timeout(100); n = m.locator("[data-edit]").count(); load(m, f2); assert "消した記録を戻しますか" in m.inner_text("#sheet"); m.screenshot(path=out / "sp-restore.png"); m.click("[data-ok]"); m.wait_for_timeout(150); go(m, "history"); eq(m.locator("[data-edit]").count(), n + 1, "消した記録を戻す")
+    # 片方で消した乗り物に、もう片方で記録を付けていたら、統合後も見える
+    go(g, "settings"); g.click('[data-vedit="v-bike"]'); g.click("[data-vdel]"); g.click("[data-ok]"); g.wait_for_timeout(100); go(m, "home"); add(m, day(0), 5950, 5, 900); f4 = export(m); load(g, f4); g.click("[data-ok]"); g.wait_for_timeout(150); assert "通勤バイク" in g.inner_text("#main"), "消した乗り物の新しい記録"
+    # 0件のときは、書き出す前に確かめる
+    e = page(b); e[1].goto(U + "#settings"); e[1].click("section [data-export]"); assert "0件" in e[1].inner_text("#sheet"); e[0].close()
+    # 記録を読み終える前に画面が切り替わっても、0件に見せない（家計簿で起きた不具合）
+    s = c.new_page(); s.add_init_script("const o=indexedDB.open.bind(indexedDB);indexedDB.open=(...a)=>{const q=o(...a),w={};q.onsuccess=()=>setTimeout(()=>{w.result=q.result;w.onsuccess()},700);return w}")
+    s.goto(U + "#home"); s.evaluate("location.hash='history';document.dispatchEvent(new Event('visibilitychange'));dispatchEvent(new Event('resize'))"); s.wait_for_timeout(200)
+    assert "読み込んでいます" in s.inner_text("#main") and "まだありません" not in s.inner_text("#main"), "読み込み中の表示"
+    s.wait_for_selector("[data-edit]"); s.click('[data-vehicle="v-car"]'); s.wait_for_timeout(100); eq(s.locator("[data-edit]").count(), 15, "読み込み後の件数"); s.close()
+    # 閉じて起動し直しても、記録が残っている
+    with tempfile.TemporaryDirectory() as d:
+        for i in range(2):
+            k = p.chromium.launch_persistent_context(d, executable_path=sys.argv[1] if len(sys.argv) > 1 else None); q = k.new_page(); q.goto(U); q.wait_for_selector("h1")
+            if i == 0: add(q, day(3), 100, 10, 1700)
+            eq(q.locator("[data-edit]").count(), 1, "再起動後"); q.wait_for_timeout(300); k.close()
     # ブラウザの設定（CSP）が、外部への通信を実際に止める
     x = b.new_page(); x.goto(U)
     eq(x.evaluate("fetch('https://example.invalid/').then(()=>'通った',()=>new Promise(r=>setTimeout(()=>r(window.v),100)))") if x.evaluate("addEventListener('securitypolicyviolation',e=>{window.v=e.effectiveDirective})") is None else None, "connect-src", "CSP"); x.close()

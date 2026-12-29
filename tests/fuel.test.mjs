@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { before, economy, parseForm, summary, third, twinOf } from '../docs/js/fuel.js';
-import { newer, packRecords, unpackRecords } from '../docs/js/pack.js';
+import { goneRecords, newer, packRecords, unpackRecords } from '../docs/js/pack.js';
 let n = 0;
 const f = (date, odo, litres, full = true, missed = false) => ({ id: `f${n++}`, date, odo, litres, yen: litres * 100, full, missed });
 const kmL = (l) => economy(l).map((r) => r.kmL);
@@ -34,3 +34,4 @@ test('おかしなファイルは読み込まない', () => {
   const bad = (rows, o = {}) => assert.throws(() => unpackRecords(JSON.stringify({ app: 'carlife', version: 1, records: rows, ...o })));
   bad([r('a', 1)]); bad([v, { ...r('a', 1), kind: 'constructor' }]); bad([v, r('a', 1, -5)]); bad([v], { version: 2 }); bad([v], { app: 'kakeibo' }); bad([v, { ...r('a', 1), data: { ...r('a', 1).data, date: '2026-02-30' } }]); assert.throws(() => unpackRecords('x'));
 });
+test('この端末で消した記録だけを、戻せるものとして見つける', () => { const cur = new Map([v, r('a', 5, 1, true), r('b', 5), r('c', 5, 1, true)].map((x) => [x.id, x])); assert.deepEqual(goneRecords([v, r('a', 4), r('b', 4), r('c', 9), r('d', 1)], cur).map((x) => x.id), ['a']); });

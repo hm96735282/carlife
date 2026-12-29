@@ -37,6 +37,7 @@ const icon = (k) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path
 let form = null, // 開いている入力画面 { kind: 'fill' | 'vehicle' | 'confirm', ... }
   range = '1y',
   drawnOn = today(),
+  stale = false, // 入力中に、別の画面で記録が変わった
   timer;
 const charts = [];
 
@@ -158,6 +159,9 @@ const views = {
 const paint = () => charts.forEach(([s, d, o]) => chart($(s), d, o));
 const route = () => (Object.hasOwn(views, location.hash.slice(1)) ? location.hash.slice(1) : 'home');
 function draw() {
+  // 記録を読み終える前に描くと、記録が0件に見えてしまう
+  if (!S.isReady()) return;
+  stale = false;
   const r = route(),
     a = (k, i, l) => `<a href="#${k}" ${k === r ? 'aria-current="page"' : ''}>${icon(i)}${l}</a>`;
   $('#nav').innerHTML = `<span class="brand">給油記録</span>${a('home', 'home', 'ホーム')}${a('history', 'list', '履歴')}<button class="add" data-new>${icon('plus')}入力</button>${a('analysis', 'chart', '分析')}${a('settings', 'gear', '設定')}`;
@@ -169,7 +173,7 @@ function draw() {
 }
 
 // ---------- 入力画面 ----------
-const shell = (title, body, ok = '保存') => `<div class="sh"><button data-close>閉じる</button><h2>${title}</h2><button data-ok>${ok}</button></div><div class="body">${body}</div>`;
+const shell = (title, body, ok = '保存') => `<div class="sh"><button data-close>閉じる</button><h2>${title}</h2>${ok ? `<button data-ok>${ok}</button>` : '<span></span>'}</div><div class="body">${body}</div>`;
 const lastPlace = (id) => economy(S.fills(id)).at(-1)?.place || '';
 const newFill = (vehicleId = S.vehicle().id) => ({ kind: 'fill', id: null, vehicleId, date: today(), mode: 'odo', km: '', litres: '', unit: '', yen: '', full: true, missed: false, place: lastPlace(vehicleId), memo: '', used: [], auto: null });
 const editFill = (f) => ({ ...f, kind: 'fill', mode: 'odo', km: String(f.odo), litres: String(f.litres), yen: String(f.yen), unit: String(Math.round((f.yen / f.litres) * 10) / 10), used: ['litres', 'yen'], auto: 'unit' });
@@ -213,7 +217,7 @@ const sheets = {
       ${f.id && S.vehicles().length > 1 ? '<button class="btn danger" data-vdel style="width:100%">この乗り物を削除</button>' : ''}`,
     );
   },
-  confirm: (f) => shell(esc(f.title), `<p style="padding:10px 0">${esc(f.text)}</p>`, esc(f.yes)),
+  confirm: (f) => shell(esc(f.title), `<p style="padding:10px 0">${esc(f.text)}</p>`, esc(f.yes || '')),
 };
 const drawSheet = () => {
   const top = sheetEl.querySelector('.body')?.scrollTop || 0;
@@ -236,7 +240,7 @@ const fail = (msg) => {
 };
 let busy = false; // 保存ボタンを続けて押しても、二重に入れない
 async function submit() {
-  if (busy) return;
+  if (busy || (form.kind === 'confirm' && !form.fn)) return;
   busy = true;
   try {
     const f = form;
@@ -293,15 +297,47 @@ async function send(share) {
   draw();
   toast('書き出しました');
 }
+// 記録が消えた状態のファイルを、控えと取り違えないようにする
+const guard = (fn) =>
+  S.count()
+    ? fn()
+    : open({
+        kind: 'confirm',
+        title: '記録が0件です',
+        text: '前に付けた記録が見えないときは、書き出さずに、画面を読み込み直してください。それでも見えないときは、記録が入っているファイルを「ファイルを読み込む」で選んでください。このまま書き出しますか？',
+        yes: '書き出す',
+        fn,
+      });
+// 読み込んでも何も変わらないときは、理由が分かるように件数を出す
+function nothingNew(p) {
+  const from = `${when(p.createdAt)}に書き出したファイル`;
+  if (p.gone.length)
+    return open({
+      kind: 'confirm',
+      title: '消した記録を戻しますか？',
+      text: `${from}には、この端末で消したことになっている記録や乗り物が${p.gone.length}件あります。「戻す」を押すと、このファイルの内容で戻します。ほかの記録は変わりません。`,
+      yes: '戻す',
+      fn: async () => {
+        await S.put(p.gone);
+        draw();
+        toast(`${p.gone.length}件を戻しました`);
+      },
+    });
+  open({
+    kind: 'confirm',
+    title: p.fills ? '新しい内容はありません' : '記録のないファイルです',
+    text: p.fills ? `${from}の給油記録は${p.fills}件で、すべてこの端末に反映済みです。この端末の給油記録は${S.count()}件です。` : `${from}には、給油記録が入っていません。別の日時のファイルを選んでください。`,
+  });
+}
 async function receive(file) {
   const p = S.readPack(await file.text());
-  if (!p.rows.length) return toast('新しい内容はありません。すでにそろっています');
+  if (!p.rows.length) return nothingNew(p);
   const fills = p.rows.filter((r) => r.kind === 'fill').length,
     rest = p.rows.length - fills;
   open({
     kind: 'confirm',
     title: '読み込みますか？',
-    text: `${when(p.createdAt)}に書き出したファイルです。給油記録${fills}件${rest ? `と、乗り物の設定${rest}件` : ''}を取り込みます。`,
+    text: `${when(p.createdAt)}に書き出したファイルです。給油記録${fills}件${rest ? `と、乗り物の設定${rest}件` : ''}を取り込みます。${p.gone.length ? `このほかに、この端末で消した${p.gone.length}件は、消したままにします。` : ''}`,
     yes: '読み込む',
     fn: async () => {
       await S.applyPack(p.rows);
@@ -371,8 +407,8 @@ const acts = {
       },
     });
   },
-  export: () => send(phone),
-  share: () => send(true),
+  export: () => guard(() => send(phone)),
+  share: () => guard(() => send(true)),
 };
 document.addEventListener('click', (e) => {
   const el = e.target.closest('button');
@@ -410,6 +446,7 @@ sheetEl.addEventListener('keydown', (e) => {
 });
 sheetEl.addEventListener('close', () => {
   form = null;
+  if (stale) draw();
 });
 addEventListener('hashchange', () => {
   close();
@@ -429,7 +466,8 @@ document.addEventListener('visibilitychange', () => {
 (async () => {
   try {
     await S.init(() => {
-      if (!form) draw();
+      if (form) stale = true;
+      else draw();
     });
     draw();
   } catch (e) {

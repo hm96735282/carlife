@@ -37,3 +37,9 @@ export const newer = (incoming, current) =>
     const c = current.get(r.id);
     return !c || r.updatedAt > c.updatedAt || (r.updatedAt === c.updatedAt && body(r) > body(c));
   });
+// ファイルには残っていて、この端末では消したことになっている記録。消した方が新しいので、読み込むだけでは戻らない
+export const goneRecords = (incoming, current) =>
+  incoming.filter((r) => {
+    const c = current.get(r.id);
+    return !r.deleted && !!c?.deleted && r.updatedAt <= c.updatedAt;
+  });

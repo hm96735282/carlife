@@ -1,11 +1,21 @@
 // 端末のブラウザ内への保存（IndexedDB）。外部には何も送らない
-import { newer, packRecords, unpackRecords } from './pack.js';
+import { goneRecords, newer, packRecords, unpackRecords } from './pack.js';
 
 const recs = new Map(),
   meta = { vehicle: 'v-car', savedAt: null, dirtySince: null },
   channel = 'BroadcastChannel' in globalThis ? new BroadcastChannel('carlife') : null;
 let idb,
+  ready = false,
   onChange = () => {};
+// 記録を読み終えたか。読み終える前の「0件」を、本当の件数として見せないために使う
+export const isReady = () => ready;
+// 「読んで書き戻す」処理を1つずつ順に行い、同時に動いたときに片方の変更が消えるのを防ぐ
+let queue = Promise.resolve();
+const inOrder = (fn) => {
+  const p = queue.then(fn);
+  queue = p.catch(() => {});
+  return p;
+};
 // どの端末でも同じIDの2台から始める。更新時刻を最古にして、直した内容が必ず優先されるようにする
 const SEED = [
   { id: 'v-car', kind: 'vehicle', data: { name: '車', type: 'car', order: 1 }, updatedAt: 1, deleted: false, dirty: 0 },
@@ -19,23 +29,46 @@ const openDB = () =>
       r.result.createObjectStore('records', { keyPath: 'id' });
       r.result.createObjectStore('meta');
     };
-    r.onsuccess = () => ok(r.result);
+    r.onsuccess = () => {
+      const d = r.result;
+      d.onclose = () => {
+        if (idb === d) idb = null;
+      };
+      d.onversionchange = () => {
+        d.close();
+        if (idb === d) idb = null;
+      };
+      ok(d);
+    };
     r.onerror = () => ng(r.error);
   });
+// 長く開いたままの画面では、ブラウザが保存場所との接続を切ることがある。切れていたら1回だけつなぎ直す
+async function begin(stores, mode) {
+  idb ??= await openDB();
+  try {
+    return idb.transaction(stores, mode);
+  } catch {
+    idb = await openDB();
+    return idb.transaction(stores, mode);
+  }
+}
 // 途中で失敗したら全部を取り消し、一部だけ書き換わった状態を残さない
-const write = (fn) =>
-  new Promise((ok, ng) => {
-    const t = idb.transaction(['records', 'meta'], 'readwrite');
+const write = async (fn) => {
+  const t = await begin(['records', 'meta'], 'readwrite');
+  return new Promise((ok, ng) => {
     fn(t.objectStore('records'), t.objectStore('meta'));
     t.oncomplete = () => ok();
     t.onerror = t.onabort = () => ng(t.error || new Error('端末に保存できませんでした'));
   });
-const read = (store, m) =>
-  new Promise((ok, ng) => {
-    const r = idb.transaction(store).objectStore(store)[m]();
+};
+const read = async (store, m) => {
+  const t = await begin(store, 'readonly');
+  return new Promise((ok, ng) => {
+    const r = t.objectStore(store)[m]();
     r.onsuccess = () => ok(r.result);
     r.onerror = () => ng(r.error);
   });
+};
 async function load() {
   const [rs, ks, vs] = await Promise.all([read('records', 'getAll'), read('meta', 'getAllKeys'), read('meta', 'getAll')]);
   recs.clear();
@@ -55,28 +88,43 @@ async function save(rows, m = {}) {
 }
 export async function init(fn) {
   onChange = fn;
-  idb = await openDB();
-  await load();
-  const add = SEED.filter((r) => !recs.has(r.id));
-  if (add.length) await save(add);
+  await inOrder(async () => {
+    await load();
+    if (SEED.every((r) => recs.has(r.id))) return;
+    // 足りない分だけを足す。すでにある記録は決して上書きしない
+    await write((s) =>
+      SEED.forEach((r) => {
+        const q = s.getKey(r.id);
+        q.onsuccess = () => {
+          if (q.result === undefined) s.put(r);
+        };
+      }),
+    );
+    await load();
+  });
+  ready = true;
   navigator.storage?.persist?.().catch(() => {});
   channel?.addEventListener('message', async () => {
-    await load();
+    await inOrder(load);
     onChange();
   });
 }
 
 const all = (kind) => [...recs.values()].filter((r) => r.kind === kind && !r.deleted).map((r) => ({ ...r.data, id: r.id }));
-export const vehicles = () => all('vehicle').sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
+// 消した乗り物でも、別の端末で付けた給油記録が統合で入ってきたら、見えなくならないように一覧へ戻す
+export const vehicles = () => {
+  const used = new Set(all('fill').map((f) => f.vehicleId));
+  return [...recs.values()].filter((r) => r.kind === 'vehicle' && (!r.deleted || used.has(r.id))).map((r) => ({ ...r.data, id: r.id })).sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
+};
 export const vehicle = () => vehicles().find((v) => v.id === meta.vehicle) || vehicles()[0];
-export const pickVehicle = (id) => save([], { vehicle: id });
+export const pickVehicle = (id) => inOrder(() => save([], { vehicle: id }));
 export const fills = (vehicleId) => all('fill').filter((f) => f.vehicleId === vehicleId);
 export const count = () => all('fill').length;
 export const dirty = () => [...recs.values()].filter((r) => r.dirty).length;
 export const info = () => ({ ...meta });
 
 // 書き込み。元に戻すための関数を返す
-export async function put(items) {
+export const put = (items) => inOrder(async () => {
   const now = Date.now(),
     old = items.map((i) => recs.get(i.id)).map((r, i) => r || { ...items[i], deleted: true });
   await save(
@@ -84,7 +132,7 @@ export async function put(items) {
     meta.dirtySince ? {} : { dirtySince: now },
   );
   return () => put(old.map(({ id, kind, data, deleted }) => ({ id, kind, data, deleted })));
-}
+});
 export const remove = (ids) => put(ids.map((id) => ({ ...recs.get(id), deleted: true })));
 
 export function makePack() {
@@ -92,13 +140,18 @@ export function makePack() {
   return { text: packRecords(rows), at: new Map(rows.map((r) => [r.id, r.updatedAt])) };
 }
 // 書き出しのあいだに変わった記録は、未保存のまま残す
-export async function markSaved({ at }) {
+export const markSaved = ({ at }) => inOrder(async () => {
   const rows = [...recs.values()].filter((r) => r.dirty && at.get(r.id) === r.updatedAt).map((r) => ({ ...r, dirty: 0 })),
     left = dirty() - rows.length;
   await save(rows, { savedAt: Date.now(), dirtySince: left ? Date.now() : null });
-}
+});
 export function readPack(s) {
   const p = unpackRecords(s);
-  return { ...p, rows: newer(p.records, recs) };
+  return {
+    ...p,
+    rows: newer(p.records, recs),
+    fills: p.records.filter((r) => r.kind === 'fill' && !r.deleted).length,
+    gone: goneRecords(p.records, recs).map(({ id, kind, data }) => ({ id, kind, data })),
+  };
 }
-export const applyPack = (rows) => save(newer(rows, recs).map((r) => ({ ...r, dirty: 0 })));
+export const applyPack = (rows) => inOrder(() => save(newer(rows, recs).map((r) => ({ ...r, dirty: 0 }))));
