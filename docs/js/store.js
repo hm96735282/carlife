@@ -118,17 +118,13 @@ export const vehicles = () => {
 };
 export const vehicle = () => vehicles().find((v) => v.id === meta.vehicle) || vehicles()[0];
 export const pickVehicle = (id) => inOrder(() => save([], { vehicle: id }));
+// 家計簿に渡す期間の、はじめの日。次に渡すときの案に使う
+export const keepFrom = (date) => inOrder(() => save([], { handFrom: date }));
 export const fills = (vehicleId) => all('fill').filter((f) => f.vehicleId === vehicleId);
 // 乗り物の履歴に出す記録。共通の記録も含める。ownServices は、その乗り物だけの記録
 export const services = (vehicleId) => all('service').filter((x) => x.vehicleId === vehicleId || !x.vehicleId);
 export const ownServices = (vehicleId) => all('service').filter((x) => x.vehicleId === vehicleId);
 export const allServices = () => all('service');
-// 家計簿から取り込んだ支出のID → その記録が今もあるか。消した記録は false
-export const booked = () => {
-  const m = new Map();
-  for (const r of recs.values()) if (r.kind === 'service') for (const id of r.data.src || []) m.set(id, !r.deleted || !!m.get(id));
-  return m;
-};
 // 車検証などの情報。1台に1つ
 export const paper = (vehicleId) => all('paper').find((x) => x.vehicleId === vehicleId);
 export const paperCount = () => all('paper').length;
