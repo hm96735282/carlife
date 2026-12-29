@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { before, economy, parseForm, summary, third, twinOf } from '../docs/js/fuel.js';
+import { before, byYear, distances, economy, parseForm, summary, third, twinOf } from '../docs/js/fuel.js';
 import { goneRecords, newer, packRecords, unpackRecords } from '../docs/js/pack.js';
 let n = 0;
 const f = (date, odo, litres, full = true, missed = false) => ({ id: `f${n++}`, date, odo, litres, yen: litres * 100, full, missed });
@@ -11,7 +11,7 @@ test('記録漏れをはさむ区間は計算せず、次から再開する', ()
 test('満タンでない記録漏れのあとは、次の満タンまで計算しない', () => assert.deepEqual(kmL([f('2026-01-01', 0, 30), f('2026-01-10', 300, 10, false, true), f('2026-01-20', 500, 20), f('2026-01-30', 800, 20)]), [null, null, null, 15]));
 test('距離が戻る記録は計算から外す', () => { const r = economy([f('2026-01-01', 500, 30), f('2026-01-10', 400, 30), f('2026-01-20', 900, 25)]); assert.deepEqual(r.map((x) => x.kmL), [null, null, 20]); assert.equal(r[1].wrong, true); });
 test('入力した順ではなく日付順で計算する', () => assert.deepEqual(kmL([f('2026-01-10', 500, 25), f('2026-01-01', 0, 30)]), [null, 20]));
-test('平均は距離の合計÷量の合計', () => { const s = summary(economy([f('2026-01-01', 0, 30), f('2026-01-10', 100, 10), f('2026-01-20', 700, 30)])); assert.equal(s.avg, 17.5); assert.equal(s.dist, 700); assert.equal(s.yen, 7000); });
+test('平均は距離の合計÷量の合計', () => { const s = summary(economy([f('2026-01-01', 0, 30), f('2026-01-10', 100, 10), f('2026-01-20', 700, 30)])); assert.equal(s.avg, 17.5); assert.equal(s.yen, 7000); });
 test('記録がなくても壊れない', () => assert.equal(summary(economy([])).avg, null));
 const form = (o) => ({ id: null, vehicleId: 'v', date: '2026-02-01', mode: 'odo', km: '', litres: '', unit: '', yen: '', full: true, missed: false, place: '', memo: '', used: [], auto: null, ...o });
 const type = (o, k, v) => { o[k] = v; third(o, k); };
@@ -36,3 +36,10 @@ test('おかしなファイルは読み込まない', () => {
 });
 test('この端末で消した記録だけを、戻せるものとして見つける', () => { const cur = new Map([v, r('a', 5, 1, true), r('b', 5), r('c', 5, 1, true)].map((x) => [x.id, x])); assert.deepEqual(goneRecords([v, r('a', 4), r('b', 4), r('c', 9), r('d', 1)], cur).map((x) => x.id), ['a']); });
 test('金額の分からない給油は、1kmあたりの計算から外す', () => { const l = [f('2026-01-01', 0, 30), { ...f('2026-01-10', 400, 20), yen: 0 }, f('2026-01-20', 900, 25)], s = summary(economy(l)); assert.equal(s.perKm, 5); assert.equal(s.avg, 20); const p = JSON.parse(packRecords([v, { ...r('a', 1), data: { ...r('a', 1).data, yen: 0 } }])); assert.equal(p.version, 2); assert.equal(unpackRecords(JSON.stringify(p)).records.length, 2); });
+test('走行距離を日数で月に割り振る', () => {
+  const l = [f('2026-01-22', 1000, 30), f('2026-02-11', 1400, 30), f('2026-02-21', 1500, 30, true, true), f('2026-02-21', 1510, 5), f('2026-04-02', 1910, 30)], d = distances(l);
+  assert.deepEqual(d.months.map((m) => [m.month, Math.round(m.km), m.part]), [['2026-01', 200, true], ['2026-02', 390, false], ['2026-03', 310, false], ['2026-04', 10, true]]); assert.equal(Math.round(d.total), 910); assert.equal(d.days, 70);
+  const e = distances(l, '2026-02-01'); assert.equal(Math.round(e.total), 710); assert.deepEqual([e.months[0].month, e.months[0].part, e.days], ['2026-02', false, 60]); assert.deepEqual(distances(l, '2026-05-01').months, []);
+});
+test('オドメーターの書き間違いで距離を二重に数えない', () => assert.equal(Math.round(distances([f('2026-01-01', 500, 1), f('2026-01-05', 400, 1), f('2026-01-09', 900, 1)]).total), 400));
+test('年ごとの走行距離', () => { const y = byYear(distances([f('2024-12-31', 0, 1), f('2026-01-01', 3660, 1)]).months); assert.deepEqual(y.map((x) => [x.year, Math.round(x.km), x.part]), [['2024', 10, true], ['2025', 3650, false], ['2026', 0, true]]); assert.deepEqual(distances([]).months, []); });

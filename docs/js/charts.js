@@ -11,10 +11,10 @@ export function chart(el, data, { type, unit, avg, digits = 1 }) {
   for (let t = a; t <= b + s / 9; t += s) o += `<line x1="${L}" x2="${W}" y1="${y(t)}" y2="${y(t)}" class="grid"/><text x="${L - 8}" y="${y(t) + 4}" class="tick" text-anchor="end">${s < 1 ? t.toFixed(1) : n0(t)}</text>`;
   const every = Math.ceil(data.length / Math.max(2, Math.floor((W - L) / 52)));
   data.forEach((d, i) => { if ((data.length - 1 - i) % every === 0) o += `<text x="${x(i)}" y="${H - 5}" class="tick" text-anchor="middle">${d.l}</text>`; });
-  if (type === 'col') { const w = Math.min(28, bw - 6); data.forEach((d, i) => { const h = y(0) - y(d.v), r = Math.min(4, h); if (h > 0) o += `<path class="col" d="M${x(i) - w / 2} ${y(0)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z"/>`; }); }
+  if (type === 'col') { const w = Math.max(1, Math.min(28, bw * 0.72)); data.forEach((d, i) => { const h = y(0) - y(d.v), r = Math.min(4, h, w / 2); if (h > 0) o += `<path class="col" ${d.part ? 'opacity=".45"' : ''} d="M${x(i) - w / 2} ${y(0)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${w - 2 * r}q${r} 0 ${r} ${r}v${h - r}z"/>`; }); }
   else {
     if (avg) o += `<line x1="${L}" x2="${W}" y1="${y(avg)}" y2="${y(avg)}" class="avg"/>`;
-    o += `<path class="ln" d="${data.map((d, i) => `${i ? 'L' : 'M'}${x(i)} ${y(d.v)}`).join('')}"/>` + data.map((d, i) => `<circle class="dot" cx="${x(i)}" cy="${y(d.v)}" r="4.5"/>`).join('');
+    o += `<path class="ln" d="${data.map((d, i) => `${i ? 'L' : 'M'}${x(i)} ${y(d.v)}`).join('')}"/>` + data.map((d, i) => `<circle class="dot"${(W - L - R) / data.length < 11 ? ' style="stroke:none"' : ''} cx="${x(i)}" cy="${y(d.v)}" r="${(W - L - R) / data.length < 11 ? 2 : 4.5}"/>`).join('');
     const k = data.length - 1; o += `<text class="lab" x="${x(k) + 9}" y="${y(data[k].v) + 4.5}">${data[k].v.toFixed(digits)}</text>`;
   }
   el.innerHTML = o;

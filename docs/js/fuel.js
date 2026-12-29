@@ -37,10 +37,56 @@ export function summary(rows, since = '') {
     ok,
     avg: span ? span / sum(ok, 'used') : null,
     perKm: priced.length ? sum(priced, 'cost') / sum(priced, 'span') : null,
-    dist: sum(inR, 'dist'),
     yen: sum(inR, 'yen'),
     litres: sum(inR, 'litres'),
   };
+}
+
+// 月ごとの走行距離。給油と給油の間の距離を、その間の日数で均等に割り振るので、月の境目は推定になる。
+// 記録漏れの区間も、オドメーターの差は分かるので含める。前より小さい（書き間違いの）オドメーターは飛ばす。
+// part は、記録がその月の一部しかないこと。days は、記録のある日数（1か月あたりの平均に使う）
+const DAY = 864e5,
+  dayOf = (t) => new Date(t).toISOString().slice(0, 10);
+export function distances(list, since = '') {
+  const s = sortFills(list),
+    months = new Map();
+  let prev = s[0],
+    total = 0;
+  if (!prev) return { months: [], total: 0, days: 0 };
+  const first = prev.date > since ? prev.date : since,
+    last = s.at(-1).date,
+    add = (date, km) => {
+      if (date < since) return;
+      months.set(date.slice(0, 7), (months.get(date.slice(0, 7)) || 0) + km);
+      total += km;
+    };
+  for (const f of s.slice(1)) {
+    if (f.odo <= prev.odo) continue;
+    const a = Date.parse(prev.date),
+      n = Math.round((Date.parse(f.date) - a) / DAY),
+      km = f.odo - prev.odo;
+    if (!n) add(f.date, km);
+    for (let i = 0; i < n; i++) add(dayOf(a + i * DAY), km / n);
+    prev = f;
+  }
+  const out = [];
+  if (last >= first)
+    for (let [y, m] = first.split('-').map(Number); ; m === 12 ? (y++, (m = 1)) : m++) {
+      const k = `${y}-${String(m).padStart(2, '0')}`;
+      if (k > last.slice(0, 7)) break;
+      out.push({ month: k, km: months.get(k) || 0, part: `${k}-01` < s[0].date || dayOf(Date.UTC(y, m, 0)) > last });
+    }
+  return { months: out, total, days: Math.max(0, Math.round((Date.parse(last) - Date.parse(first)) / DAY)) };
+}
+// 月ごとの距離を、年ごとにまとめる
+export function byYear(months) {
+  const out = new Map();
+  for (const m of months) {
+    const y = m.month.slice(0, 4),
+      o = out.get(y) || { year: y, km: 0, n: 0, part: false };
+    out.set(y, { ...o, km: o.km + m.km, n: o.n + 1, part: o.part || m.part });
+  }
+  return [...out.values()].map(({ n, ...o }) => ({ ...o, part: o.part || n < 12 }));
 }
 
 // 同じ車の、同じ日・同じ金額・同じ量の記録。二重に入れたかもしれないもの
