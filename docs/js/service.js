@@ -1,10 +1,16 @@
 // 整備・洗車・購入・車検の記録。画面や保存に依存しない
-export const TYPES = { wash: '洗車', oil: 'オイル交換', tire: 'タイヤ交換', parts: '消耗品交換', goods: '物品購入', inspect: '車検', other: 'その他' };
+// check（12か月か24か月か分からない点検）と unsorted（どの種類にも当てはまらない支出）は、家計簿から取り込んだ記録だけが持つ
+export const TYPES = { wash: '洗車', oil: 'オイル交換', tire: 'タイヤ交換', parts: '消耗品交換', goods: '物品購入', inspect: '車検', check12: '12か月点検', check24: '24か月点検', check: '点検', insure: '保険', other: 'その他', unsorted: '未分類' };
+// 点検と車検は、大きな種類としては1つにまとめる
+export const INSPECTS = ['inspect', 'check12', 'check24', 'check'];
+export const groupOf = (type) => (INSPECTS.includes(type) ? 'inspect' : type);
+export const GROUPS = { ...Object.fromEntries(Object.entries(TYPES).filter(([k]) => groupOf(k) === k)), inspect: '点検・車検' };
+const hasUntil = (type) => ['inspect', 'insure'].includes(type);
 // 金額の内訳。分からないものは null とし、0円と区別する
 export const COSTS = { insurance: '自賠責保険料', tax: '重量税', stamp: '印紙代', parts: '部品代', labor: '工賃' };
 export const LEGAL = ['insurance', 'tax', 'stamp'];
 // お店に頼むか自分で行うかを選べる種類。洗車と物品購入は、手早く入れられるように金額だけにする
-export const canSelf = (type) => ['oil', 'tire', 'parts', 'other'].includes(type);
+export const canSelf = (type) => ['oil', 'tire', 'parts', 'check12', 'check24', 'check', 'other'].includes(type);
 export const costKeys = (type, by) => (type === 'inspect' ? Object.keys(COSTS) : canSelf(type) && by === 'shop' ? ['parts', 'labor'] : []);
 
 const known = (o, keys) => keys.filter((k) => o[k] !== '' && o[k] != null),
@@ -47,13 +53,15 @@ export function parseService(f, services, fills, today) {
       date: f.date,
       by: canSelf(f.type) ? f.by : 'shop',
       title: f.title.trim(),
-      odo: odo === null ? null : Math.round(odo * 10) / 10,
+      odo: odo === null || f.type === 'insure' ? null : Math.round(odo * 10) / 10,
       // 合計が空でも、内訳があればその合計にする
       yen: yen(f.yen) ?? (known(f, keys).length ? sum(f, keys) : null),
       ...Object.fromEntries(Object.keys(COSTS).map((k) => [k, keys.includes(k) ? yen(f[k]) : null])),
-      until: f.type === 'inspect' ? f.until : '',
+      until: hasUntil(f.type) ? f.until : '',
       place: f.place.trim(),
       memo: f.memo.trim(),
+      // 家計簿から取り込んだ記録は、直しても、元の支出との対応とカテゴリを残す
+      ...(f.src && { src: f.src, cat: f.cat }),
     };
   let err = '';
   if (!Object.hasOwn(TYPES, f.type)) err = '種類を選んでください';
@@ -61,7 +69,7 @@ export function parseService(f, services, fills, today) {
   else if (f.date > today) err = '未来の日付になっています';
   else if (data.odo !== null && !(data.odo > 0)) err = '総走行距離を確かめてください';
   else if ([data.yen, ...keys.map((k) => data[k])].some((v) => v !== null && !Number.isSafeInteger(v))) err = '金額を確かめてください';
-  else if (data.until && data.until <= f.date) err = '次の満了日は、車検の日より後にしてください';
+  else if (data.until && data.until <= f.date) err = f.type === 'insure' ? '満期日は、支払った日より後にしてください' : '次の満了日は、車検の日より後にしてください';
   const warn = [];
   if (!err) {
     const others = services.filter((x) => x.id !== f.id),

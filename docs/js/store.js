@@ -120,6 +120,13 @@ export const vehicle = () => vehicles().find((v) => v.id === meta.vehicle) || ve
 export const pickVehicle = (id) => inOrder(() => save([], { vehicle: id }));
 export const fills = (vehicleId) => all('fill').filter((f) => f.vehicleId === vehicleId);
 export const services = (vehicleId) => all('service').filter((x) => x.vehicleId === vehicleId);
+export const allServices = () => all('service');
+// 家計簿から取り込んだ支出のID → その記録が今もあるか。消した記録は false
+export const booked = () => {
+  const m = new Map();
+  for (const r of recs.values()) if (r.kind === 'service') for (const id of r.data.src || []) m.set(id, !r.deleted || !!m.get(id));
+  return m;
+};
 export const count = () => all('fill').length;
 export const serviceCount = () => all('service').length;
 export const dirty = () => [...recs.values()].filter((r) => r.dirty).length;
