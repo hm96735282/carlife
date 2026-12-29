@@ -111,15 +111,17 @@ export async function init(fn) {
 }
 
 const all = (kind) => [...recs.values()].filter((r) => r.kind === kind && !r.deleted).map((r) => ({ ...r.data, id: r.id }));
-// 消した乗り物でも、別の端末で付けた給油記録が統合で入ってきたら、見えなくならないように一覧へ戻す
+// 消した乗り物でも、別の端末で付けた記録が統合で入ってきたら、見えなくならないように一覧へ戻す
 export const vehicles = () => {
-  const used = new Set(all('fill').map((f) => f.vehicleId));
+  const used = new Set([...all('fill'), ...all('service')].map((f) => f.vehicleId));
   return [...recs.values()].filter((r) => r.kind === 'vehicle' && (!r.deleted || used.has(r.id))).map((r) => ({ ...r.data, id: r.id })).sort((a, b) => a.order - b.order || (a.id < b.id ? -1 : 1));
 };
 export const vehicle = () => vehicles().find((v) => v.id === meta.vehicle) || vehicles()[0];
 export const pickVehicle = (id) => inOrder(() => save([], { vehicle: id }));
 export const fills = (vehicleId) => all('fill').filter((f) => f.vehicleId === vehicleId);
+export const services = (vehicleId) => all('service').filter((x) => x.vehicleId === vehicleId);
 export const count = () => all('fill').length;
+export const serviceCount = () => all('service').length;
 export const dirty = () => [...recs.values()].filter((r) => r.dirty).length;
 export const info = () => ({ ...meta });
 
@@ -151,6 +153,7 @@ export function readPack(s) {
     ...p,
     rows: newer(p.records, recs),
     fills: p.records.filter((r) => r.kind === 'fill' && !r.deleted).length,
+    services: p.records.filter((r) => r.kind === 'service' && !r.deleted).length,
     gone: goneRecords(p.records, recs).map(({ id, kind, data }) => ({ id, kind, data })),
   };
 }

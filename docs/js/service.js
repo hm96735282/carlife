@@ -1,0 +1,76 @@
+// 整備・洗車・購入・車検の記録。画面や保存に依存しない
+export const TYPES = { wash: '洗車', oil: 'オイル交換', tire: 'タイヤ交換', parts: '消耗品交換', goods: '物品購入', inspect: '車検', other: 'その他' };
+// 金額の内訳。分からないものは null とし、0円と区別する
+export const COSTS = { insurance: '自賠責保険料', tax: '重量税', stamp: '印紙代', parts: '部品代', labor: '工賃' };
+export const LEGAL = ['insurance', 'tax', 'stamp'];
+// お店に頼むか自分で行うかを選べる種類。洗車と物品購入は、手早く入れられるように金額だけにする
+export const canSelf = (type) => ['oil', 'tire', 'parts', 'other'].includes(type);
+export const costKeys = (type, by) => (type === 'inspect' ? Object.keys(COSTS) : canSelf(type) && by === 'shop' ? ['parts', 'labor'] : []);
+
+const known = (o, keys) => keys.filter((k) => o[k] !== '' && o[k] != null),
+  sum = (o, keys) => known(o, keys).reduce((t, k) => t + Math.round(Number(o[k])), 0);
+// 合計を自分で入れていないあいだは、内訳の合計を入れておく
+export function total(f) {
+  const keys = costKeys(f.type, f.by);
+  if (f.auto) f.yen = known(f, keys).length ? String(sum(f, keys)) : '';
+}
+// 種類などを選び直して内訳の欄が消えるときも、入れた金額は合計として残す
+export function reshape(f, change) {
+  const before = costKeys(f.type, f.by);
+  Object.assign(f, change);
+  const keys = costKeys(f.type, f.by);
+  if (f.auto && known(f, before).some((k) => !keys.includes(k))) f.auto = false;
+  total(f);
+}
+// 合計のうち、内訳に入っていない分。内訳がなければ null、値引きなどで内訳の方が多ければ負の値
+export const rest = (d) => {
+  const keys = Object.keys(COSTS);
+  return d.yen == null || !known(d, keys).length ? null : d.yen - sum(d, keys);
+};
+
+export const sortServices = (a) => [...a].sort((x, y) => (x.date !== y.date ? (x.date < y.date ? -1 : 1) : x.id < y.id ? -1 : 1));
+// いちばん新しい車検の満了日。入れていなければ null（古い車検の満了日は出さない）
+export const expiry = (list) => sortServices(list.filter((x) => x.type === 'inspect')).at(-1)?.until || null;
+export const daysTo = (date, today) => Math.round((Date.parse(date) - Date.parse(today)) / 864e5);
+
+const md = (s) => `${+s.slice(5, 7)}/${+s.slice(8)}`,
+  n0 = (v) => Math.round(v).toLocaleString('ja-JP');
+// 入力画面の内容（文字）を記録の形にする。err は保存できない理由、warn は保存はできるが確かめてほしいこと
+export function parseService(f, services, fills, today) {
+  const keys = costKeys(f.type, f.by),
+    num = (v) => (v === '' || v == null ? null : Number(v)),
+    yen = (v) => (num(v) === null ? null : Math.round(num(v))),
+    odo = num(f.km),
+    data = {
+      vehicleId: f.vehicleId,
+      type: f.type,
+      date: f.date,
+      by: canSelf(f.type) ? f.by : 'shop',
+      title: f.title.trim(),
+      odo: odo === null ? null : Math.round(odo * 10) / 10,
+      // 合計が空でも、内訳があればその合計にする
+      yen: yen(f.yen) ?? (known(f, keys).length ? sum(f, keys) : null),
+      ...Object.fromEntries(Object.keys(COSTS).map((k) => [k, keys.includes(k) ? yen(f[k]) : null])),
+      until: f.type === 'inspect' ? f.until : '',
+      place: f.place.trim(),
+      memo: f.memo.trim(),
+    };
+  let err = '';
+  if (!Object.hasOwn(TYPES, f.type)) err = '種類を選んでください';
+  else if (!f.date) err = '日付を入れてください';
+  else if (f.date > today) err = '未来の日付になっています';
+  else if (data.odo !== null && !(data.odo > 0)) err = '総走行距離を確かめてください';
+  else if ([data.yen, ...keys.map((k) => data[k])].some((v) => v !== null && !Number.isSafeInteger(v))) err = '金額を確かめてください';
+  else if (data.until && data.until <= f.date) err = '次の満了日は、車検の日より後にしてください';
+  const warn = [];
+  if (!err) {
+    const others = services.filter((x) => x.id !== f.id),
+      marks = data.odo === null ? [] : [...fills, ...others].filter((x) => x.odo),
+      lo = marks.filter((x) => x.date < f.date && x.odo > data.odo).sort((a, b) => b.odo - a.odo)[0],
+      hi = marks.filter((x) => x.date > f.date && x.odo < data.odo).sort((a, b) => a.odo - b.odo)[0];
+    if (lo) warn.push(`${md(lo.date)}の記録（${n0(lo.odo)} km）より小さい距離です`);
+    else if (hi) warn.push(`${md(hi.date)}の記録（${n0(hi.odo)} km）より大きい距離です`);
+    if (others.some((x) => x.type === data.type && x.date === data.date && x.yen === data.yen && x.title === data.title)) warn.push('同じ日・同じ種類・同じ金額の記録が、すでにあります');
+  }
+  return { data, err, warn };
+}
