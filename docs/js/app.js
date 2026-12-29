@@ -1,9 +1,9 @@
 // 画面と操作。計算は fuel.js、保存は store.js、書き出しの形は pack.js
-import { plan, readBook, suggest, toData } from './book.js';
+import { levyFor, plan, readBook, suggest, toData } from './book.js';
 import { chart, periods } from './charts.js';
 import { before, byYear, digits, distances, economy, monthly, parseForm, summary, twinOf } from './fuel.js';
 import { DOCS, PARTS, dueOf, era, eraOfYear, fieldsOf, maxOf, parsePaper, unitOf } from './paper.js';
-import { COSTS, GROUPS, INSPECTS, LAPS, LEGAL, PAGES, SIDES, TYPES, canSelf, canShare, costKeys, daysTo, expiry, groupOf, guessOdo, noFilterInfo, noOdo, pageList, parseService, reshape, rest, sideOf, sinceLast, sinceNow, sortServices, total, totals } from './service.js';
+import { COSTS, EXTRAS, GROUPS, INSPECTS, LAPS, LEGAL, LEVIES, PAGES, SIDES, TYPES, canSelf, canShare, costKeys, daysTo, expiry, groupOf, guessOdo, noFilterInfo, noOdo, pageList, parseItems, parseService, reshape, rest, sideOf, sinceLast, sinceNow, sortServices, splitLegal, total, totals } from './service.js';
 import * as S from './store.js';
 
 const $ = (s) => document.querySelector(s),
@@ -48,6 +48,7 @@ const KIND = {
   tire: ['fix', 'M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0M8.5 12a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0M12 3.5v5M12 15.5v5M3.5 12h5M15.5 12h5'],
   filter: ['fix', 'M7 4h10v3H7zM6 7h12v11.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 18.5zM9.5 10.5v6M12 10.5v6M14.5 10.5v6'],
   parts: ['fix', 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.4-3.4a5.6 5.6 0 0 1-7.5 7.5l-6.7 6.7a2.1 2.1 0 0 1-3-3l6.7-6.7a5.6 5.6 0 0 1 7.5-7.5z'],
+  repair: ['fix', 'M10.5 4.5l9 9l-3 3l-9-9zM11.5 11.5L4.5 18.5l1.5 1.5l7-7M7.5 7.5l-2-1l3.5-3.5l1.5 1.5'],
   goods: ['care', 'M6 8.5h12l1 11.5H5zM9 11V7a3 3 0 0 1 6 0v4'],
   inspect: ['law', 'M9 5H6v15.5h12V5h-3M9 3.5h6v3.5H9zM9 13.5l2.2 2.2 4-4'],
   insure: ['law', 'M12 3.5l7 2.5v5.5c0 4.3-2.9 7.3-7 9c-4.1-1.7-7-4.7-7-9V6zM12 9v6M9 12h6'],
@@ -166,9 +167,15 @@ function row(r, all) {
 // 給油と整備の件数。整備は、あるときだけ出す
 const counts = (id) => `給油${S.fills(id).length}件${S.ownServices(id).length ? `・整備など${S.ownServices(id).length}件` : ''}`;
 const total0 = () => S.count() + S.serviceCount() + S.paperCount();
+// 点検・車検の「工賃」は、基本料のこと
+const costName = (k, type) => (k === 'labor' && INSPECTS.includes(type) ? '基本料' : COSTS[k]);
+const sumYen = (a) => a.reduce((t, x) => t + (x.yen || 0), 0);
 const yenOf = (v) => (v === null ? '金額なし' : `${n0(v)}円`);
+// どの税金か。バイクにかかるのは、自動車税ではなく軽自動車税
+const isBike = (id) => S.vehicles().find((v) => v.id === id)?.type === 'bike';
+const levyOf = (x) => (x.levy && x.levy !== 'car' ? x.levy : isBike(x.vehicleId) ? 'kei' : 'car');
 // 何を買ったか、何を交換したかが大事な種類。一覧では、種類の名前より品名を大きく出す
-const byItem = (type) => ['goods', 'parts', 'other', 'unsorted'].includes(type);
+const byItem = (type) => ['goods', 'parts', 'repair', 'other', 'unsorted'].includes(type);
 // page は出す場所。整備（fix）では走行距離を、費用（cost）では金額と内訳を見せる
 const guess = (x) => guessOdo(x, S.services(x.vehicleId), S.fills(x.vehicleId));
 function kmOf(x) {
@@ -215,10 +222,15 @@ function serviceRow(x, page) {
   const left = rest(x),
     // 品名がなければ、メモの1行目で補う
     item = byItem(x.type) ? x.title || x.memo.split('\n')[0] : '',
-    split = page === 'fix' || left === null ? [] : [...Object.keys(COSTS).filter((k) => x[k] !== null).map((k) => `${COSTS[k]} ${n0(x[k])}円`), ...(left ? [left > 0 ? `その他 ${n0(left)}円` : `値引きなど −${n0(-left)}円`] : [])],
-    sub = [md(x.date), !x.vehicleId && '共通', item && TYPES[x.type], x.type === 'unsorted' && x.cat, ['goods', 'parts'].includes(x.type) && !item && '品名なし', (item || x.title) && x.place, x.type === 'insure' && x.until && `満期\u00a0${slash(x.until)}`, page === 'fix' && canSelf(x.type) && x.by === 'self' && '自分で作業', x.type === 'oil' && (x.filter ? 'フィルターも交換' : page === 'fix' && noFilterInfo(x) && 'フィルターは未記入')];
+    split = page === 'fix' || left === null ? [] : [...Object.keys(COSTS).filter((k) => x[k] !== null).map((k) => `${costName(k, x.type)} ${n0(x[k])}円`), ...(left ? [left > 0 ? `${INSPECTS.includes(x.type) ? '内訳の分からない分' : 'その他'} ${n0(left)}円` : `値引きなど −${n0(-left)}円`] : [])],
+    sub = [md(x.date), !x.vehicleId && '共通', (item || x.type === 'cartax') && TYPES[x.type], x.type === 'unsorted' && x.cat, ['goods', 'parts'].includes(x.type) && !item && '品名なし', x.type === 'repair' && !item && '箇所の記入なし', (item || x.title) && x.place, x.type === 'insure' && x.until && `満期\u00a0${slash(x.until)}`, page === 'fix' && canSelf(x.type) && x.by === 'self' && '自分で作業', x.type === 'oil' && (x.filter ? 'フィルターも交換' : page === 'fix' && noFilterInfo(x) && 'フィルターは未記入'), x.inspectId ? '車検で支払い' : x.visit && !INSPECTS.includes(x.type) && S.services(x.vehicleId).some((s) => s.visit === x.visit && INSPECTS.includes(s.type)) && '点検・車検と一緒'];
+  // 点検・車検で払った総額。法定費用や、まとめて入れた整備は、別の行に出ている
+  if (page === 'cost' && INSPECTS.includes(x.type)) {
+    const paid = x.yen + (x.legal || 0) + (x.visit ? sumYen(S.services(x.vehicleId).filter((s) => s.visit === x.visit && s.id !== x.id)) : 0);
+    if (paid !== x.yen) split.push(`${groupOf(x.type) === x.type ? '車検' : '点検'}で払った総額 ${n0(paid)}円`);
+  }
   return out(
-    item ? `<b class="item name">${esc(item)}</b>` : head(TYPES[x.type], x.title || x.place),
+    item ? `<b class="item name">${esc(item)}</b>` : head(x.type === 'cartax' ? LEVIES[levyOf(x)] : TYPES[x.type], x.title || x.place),
     sub,
     split.length ? `<span class="s wrap num">${split.map((t, i) => `<span class="nw">${t}${i < split.length - 1 ? '・' : ''}</span>`).join('<wbr>')}</span>` : page === 'fix' ? lapOf(x) : '',
     page === 'cost' ? yenOf(x.yen) : kmOf(x),
@@ -299,9 +311,14 @@ const views = {
           none = sum(rows, 'none'),
           title = now ? `${LABEL[now]}の${y ? `費用（${+y}年）` : '累計費用'}` : '種類ごとの合計',
           pick = years.length ? `<select data-year aria-label="期間"><option value="">全期間</option>${years.map((k) => `<option ${k === y ? 'selected' : ''} value="${k}">${+k}年</option>`).join('')}</select>` : '',
-          bars = rows.map((o) => `<div class="sum">${badge(o.type)}<div><p><span>${LABEL[o.type]}<span class="sub num">${[o.shared && '共通', o.n && `${o.n}件`, o.none && `金額なし${o.none}件`].filter(Boolean).join('・')}</span></span><b class="num">${o.n ? `${n0(o.yen)}円` : '–'}</b></p>${o.yen && o.type !== 'body' ? `<i style="width:${Math.max(1, (o.yen / max) * 100).toFixed(1)}%"></i>` : ''}</div></div>`).join(''),
-          notes = [now && y && `全期間の累計は${n0(sum(totals(services, fills).filter((o) => o.type === now), 'yen'))}円です。`, none && `金額の入っていない記録が${none}件あります。合計には含みません。`, rows.some((o) => o.shared) && '「共通」の記録は、どの乗り物の合計にも入ります。'].filter(Boolean);
-        return `<section class="card sums"><header><h2>${title}</h2>${pick}</header><p class="yen num"><b>${n0(sum(rows, 'yen'))}</b>円${now ? `<span class="sub">${sum(rows, 'n')}件</span>` : ''}</p>${body ? `<p class="keep num">本体代を除く維持費 <b>${n0(sum(rows, 'yen') - body)}円</b></p>` : ''}${now ? '' : bars}${notes.map((t) => `<p class="sub num">${t}</p>`).join('')}</section>`;
+          name = (o) => LEVIES[o.levy] || LABEL[o.type],
+          line = (o) => `<div class="sum">${badge(o.type)}<div><p><span>${name(o)}<span class="sub num">${[o.shared && '共通', o.n && `${o.n}件`, o.none && `金額なし${o.none}件`].filter(Boolean).join('・')}</span></span><b class="num">${o.n ? `${n0(o.yen)}円` : '–'}</b></p>${o.yen && o.type !== 'body' ? `<i style="width:${Math.max(1, (o.yen / max) * 100).toFixed(1)}%"></i>` : ''}</div></div>`,
+          // 税金に絞ったら、どの税金かごとに分ける
+          taxes = splitLegal(services).filter((x) => x.type === 'cartax'),
+          bars = now === 'cartax' ? Object.keys(LEVIES).flatMap((k) => totals(taxes.filter((x) => levyOf(x) === k), [], y).map((o) => ({ ...o, levy: k }))).map(line).join('') : now ? '' : rows.map(line).join(''),
+          legal = splitLegal(services).reduce((t, x) => t + (x.inspectId && x.date.startsWith(y) && (now === 'inspect' || x.type === now) ? x.yen : 0), 0),
+          notes = [now && y && `全期間の累計は${n0(sum(totals(services, fills).filter((o) => o.type === now), 'yen'))}円です。`, none && `金額の入っていない記録が${none}件あります。合計には含みません。`, legal && now !== 'inspect' && `このうち${n0(legal)}円は、車検で払った分です。`, legal && now === 'inspect' && `車検で払った法定費用${n0(legal)}円は、「税金」と「保険」に入っています。`, rows.some((o) => o.shared) && '「共通」の記録は、どの乗り物の合計にも入ります。'].filter(Boolean);
+        return `<section class="card sums"><header><h2>${title}</h2>${pick}</header><p class="yen num"><b>${n0(sum(rows, 'yen'))}</b>円${now ? `<span class="sub">${sum(rows, 'n')}件</span>` : ''}</p>${body ? `<p class="keep num">本体代を除く維持費 <b>${n0(sum(rows, 'yen') - body)}円</b></p>` : ''}${bars}${notes.map((t) => `<p class="sub num">${t}</p>`).join('')}</section>`;
       };
     const top = `${header('履歴')}${segs('', '履歴の種類', 'hist', hist, [['fill', '給油'], ...Object.entries(PAGES)])}`;
     if (hist !== 'fill') {
@@ -422,12 +439,18 @@ const editService = (x) => {
   const s = (v) => (v === null ? '' : String(v));
   return { ...x, kind: 'service', km: s(x.odo), yen: s(x.yen), ...Object.fromEntries(Object.keys(COSTS).map((k) => [k, s(x[k])])), auto: x.yen === null || rest(x) === 0 };
 };
-const parsedService = () => parseService(form, S.services(form.vehicleId), S.fills(form.vehicleId), today());
+const parsedService = () => parseService({ ...form, levy: form.type === 'cartax' ? levyOf(form) : undefined }, S.services(form.vehicleId), S.fills(form.vehicleId), today());
+// 一緒に入れる整備。整備ではない種類に変えたら、欄が消えるので保存しない
+const extraRecords = (f, data) => (sideOf(data.type) === 'fix' ? parseItems(f, S.services(f.vehicleId), S.fills(f.vehicleId), today()) : { list: [], err: '', warn: [] });
 function previewService() {
   const { data, err, warn } = parsedService();
   if (err) return `<span class="${form.type ? 'err' : 'sub'}">${esc(err)}</span>`;
-  const left = rest(data);
-  return `<span class="sub">合計</span> <b class="num">${yenOf(data.yen)}</b>${left ? `<br><span class="sub num">${left > 0 ? `内訳に入っていない分が${n0(left)}円あります` : `内訳の合計より${n0(-left)}円少ない金額です（値引きなど）`}</span>` : ''}${warn.map((w) => `<br><span class="warn-t">${esc(w)}</span>`).join('')}`;
+  const left = rest(data),
+    more = extraRecords(form, data),
+    all = [data, ...more.list];
+  if (more.err) return `<span class="err">${esc(more.err)}</span>`;
+  warn.push(...more.warn);
+  return `<span class="sub">${more.list.length ? `${all.length}件の合計` : '合計'}</span> <b class="num">${yenOf(all.every((x) => x.yen === null) ? null : sumYen(all))}</b>${left ? `<br><span class="sub num">${left > 0 ? `内訳に入っていない分が${n0(left)}円あります` : `内訳の合計より${n0(-left)}円少ない金額です（値引きなど）`}</span>` : ''}${warn.map((w) => `<br><span class="warn-t">${esc(w)}</span>`).join('')}`;
 }
 // 新しく登録するときは、整備に入れた車検の満了日を写しておく
 const editPaper = (v) => {
@@ -444,7 +467,7 @@ function previewPaper() {
 }
 const recSeg = (f) => (f.id ? '' : segs('', '記録の種類', 'rec', f.side || 'fill', [['fill', '給油'], ...Object.entries(SIDES)]));
 const carSelect = (f) => (S.vehicles().length > 1 ? `<label class="f" style="border:0"><span>乗り物</span><select id="f-vehicleId" data-f="vehicleId">${canShare(f.type) ? `<option value="" ${f.vehicleId ? '' : 'selected'}>共通（乗り物を決めない）</option>` : ''}${S.vehicles().map((v) => `<option value="${esc(v.id)}" ${v.id === f.vehicleId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : '');
-const HINT = { wash: '手洗い、洗車機など', oil: '銘柄、量など', tire: '銘柄、サイズなど', parts: 'ワイパー、電池など', goods: '買った物', inspect: '交換した部品など', check12: '交換した部品など', check24: '交換した部品など', check: '点検の内容など', insure: '任意保険、自賠責など', park: '用事など', toll: '区間など', cartax: '2026年度分など', body: '車種、頭金など', license: '更新、教習、講習など', other: '修理など', unsorted: '' };
+const HINT = { wash: '手洗い、洗車機など', oil: '銘柄、量など', tire: '銘柄、サイズなど', parts: 'ワイパー、電池など', goods: '買った物', inspect: '交換した部品など', check12: '交換した部品など', check24: '交換した部品など', check: '点検の内容など', insure: '任意保険、自賠責など', park: '用事など', toll: '区間など', cartax: '2026年度分、税金の名前など', body: '車種、頭金など', license: '更新、教習、講習など', repair: 'パンク、キズなど', other: '取り付けなど', unsorted: '' };
 const parsed = () => parseForm(form, S.fills(form.vehicleId), today());
 function preview() {
   const { data, err, ok } = parsed(),
@@ -479,6 +502,12 @@ function sections(p) {
   for (const r of rest) add(`u:${r.cat}`, `未分類: ${r.cat || 'カテゴリなし'}`, '', r);
   return [...m.values()];
 }
+// 同じ日にまとめて行った整備の欄。保存すると、それぞれ別の記録になる
+function extras(f) {
+  const mates = f.id && f.visit ? S.allServices().filter((x) => x.visit === f.visit && x.id !== f.id) : [],
+    row = (x, i) => `<div class="extra"><div><select data-item="${i}:type" aria-label="整備の種類"><option value="">種類を選ぶ</option>${EXTRAS.map((k) => `<option value="${k}" ${k === x.type ? 'selected' : ''}>${TYPES[k]}</option>`).join('')}</select><label><input data-item="${i}:yen" inputmode="decimal" autocomplete="off" value="${esc(x.yen)}" placeholder="金額" aria-label="金額"><span>円</span></label><button data-idel="${i}" aria-label="この整備を外す">×</button></div><input data-item="${i}:title" value="${esc(x.title)}" placeholder="内容（任意）" maxlength="200" aria-label="内容">${x.type === 'oil' ? `<select data-item="${i}:filter" aria-label="オイルフィルター">${[['', 'フィルターは未記入'], ['true', 'フィルターも交換した'], ['false', 'フィルターは交換していない']].map(([k, l]) => `<option value="${k}" ${String(x.filter ?? '') === k ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}</div>`;
+  return `<h3>一緒にした整備</h3>${mates.length ? `<p class="sub gap">まとめて入れた記録: ${mates.map((x) => `${TYPES[x.type]}${x.yen === null ? '' : ` ${n0(x.yen)}円`}`).join('、')}。内容や金額は、履歴でその記録を押して直せます。日付・乗り物・走行距離・お店は、ここで変えると一緒に変わります。</p>` : ''}${(f.items || []).map(row).join('')}<button class="btn" data-iadd style="width:100%;margin:4px 0 8px">整備を追加</button>${f.items?.length ? '<p class="sub gap">日付・走行距離・お店は同じ内容で、整備ごとに別の記録になります。上の金額には含めないでください。</p>' : ''}`;
+}
 const sheets = {
   fill(f) {
     const p = before(S.fills(f.vehicleId), f),
@@ -503,7 +532,7 @@ const sheets = {
       uniq = (a) => [...new Set(a)].filter(Boolean),
       mine = S.allServices(),
       keys = costKeys(f.type, f.by),
-      costs = (ks) => ks.map((k) => num(k, COSTS[k], '円', '任意')).join(''),
+      costs = (ks) => ks.map((k) => num(k, costName(k, f.type), '円', '任意')).join(''),
       last = Math.max(0, ...[...S.fills(f.vehicleId), ...S.services(f.vehicleId)].filter((x) => x.id !== f.id).map((x) => x.odo || 0)),
       chips = `<div class="chips" role="group" aria-label="種類">${Object.entries(GROUPS).filter(([k]) => (f.id ? k !== 'unsorted' || f.src : k !== 'unsorted' && sideOf(k) === f.side)).map(([k, l]) => `<button class="chip" data-type="${k}" aria-pressed="${k === groupOf(f.type)}">${badge(k)}${l}</button>`).join('')}</div>`,
       quick = ['park', 'toll', 'cartax', 'body', 'license'].includes(f.type), // 日付と金額だけで済むように、金額を先に置く
@@ -512,14 +541,18 @@ const sheets = {
       `${SIDES[f.id ? sideOf(f.type) : f.side]}を${f.id ? '直す' : '入力'}`,
       `${recSeg(f)}${carSelect(f)}${chips}${
         f.type
-          ? `${kinds}${canSelf(f.type) ? segs('', '作業した人', 'by', f.by, [['shop', 'お店に依頼'], ['self', '自分で作業']]) : ''}${f.type === 'oil' ? `<div class="pair"><span>オイルフィルター</span>${segs('', 'オイルフィルター', 'filter', typeof f.filter === 'boolean' ? String(f.filter) : '', [['true', '交換した'], ['false', '交換していない']])}</div>` : ''}
+          ? `${kinds}${canSelf(f.type) ? segs('', '作業した人', 'by', f.by, [['shop', 'お店に依頼'], ['self', '自分で作業']]) : ''}${f.type === 'oil' ? `<div class="pair"><span>オイルフィルター</span>${segs('', 'オイルフィルター', 'filter', typeof f.filter === 'boolean' ? String(f.filter) : '', [['true', '交換した'], ['false', '交換していない']])}</div>` : ''}${f.type === 'cartax' ? `<label class="f"><span>どの税金か</span><select id="f-levy" data-f="levy">${Object.entries(LEVIES).filter(([k]) => k !== 'car' || !isBike(f.vehicleId)).map(([k, l]) => `<option value="${k}" ${k === levyOf(f) ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${['weight', 'stamp'].includes(levyOf(f)) ? '<p class="sub gap">車検の画面で入れた分は、自動で「税金」に数えます。ここには入れないでください。</p>' : levyOf(f) === 'env' ? '<p class="sub gap">環境性能割は2026年3月31日で廃止されました。それより前に取得したときの分に使います。</p>' : ''}` : ''}
       <label class="f"><span>日付</span><input type="date" id="f-date" data-f="date" value="${esc(f.date)}" max="${today()}"></label>
       ${['inspect', 'insure'].includes(f.type) ? `<label class="f"><span>${f.type === 'insure' ? '満期日' : '次の満了日'}</span><input type="date" id="f-until" data-f="until" value="${esc(f.until)}"></label>${f.type === 'inspect' && S.paper(f.vehicleId)?.until ? `<p class="sub">登録済みの車検証の満了日は${slash(S.paper(f.vehicleId).until)}です。</p>` : ''}` : ''}
       ${f.src ? `<p class="sub" style="padding:8px 0">家計簿のカテゴリ: ${esc(f.cat || 'なし')}</p>` : ''}
-      ${quick ? num('yen', '金額', '円') : ''}${txt('title', { toll: '区間', goods: '品名', parts: '品名' }[f.type] || '内容', `任意（${HINT[f.type]}）`, uniq(mine.filter((x) => groupOf(x.type) === groupOf(f.type)).map((x) => x.title)))}
+      ${quick ? num('yen', '金額', '円') : ''}${txt('title', { toll: '区間', goods: '品名', parts: '品名', repair: '修理した所' }[f.type] || '内容', `任意（${HINT[f.type]}）`, uniq(mine.filter((x) => groupOf(x.type) === groupOf(f.type)).map((x) => x.title)))}
       ${noOdo(f.type) ? '' : num('km', '総走行距離', 'km', `任意${last ? `（直近 ${n0(last)}）` : ''}`)}${sideOf(f.type) === 'fix' ? `<p class="sub" id="guess" aria-live="polite">${guessNote(f)}</p>` : ''}
-      ${f.type === 'inspect' ? `<h3>法定費用</h3>${costs(LEGAL)}<h3>整備費用</h3>${costs(['parts', 'labor'])}<h3>合計</h3>` : costs(keys)}${quick ? '' : num('yen', keys.length ? '合計' : f.type === 'insure' ? '保険料' : '金額', '円')}
-      ${sideOf(f.type) === 'fix' ? `<p class="sub">${keys.length ? '内訳が分からないときは、合計だけで構いません。' : ''}金額を入れると、費用の履歴にも出ます。</p>` : ''}
+      ${
+        INSPECTS.includes(f.type) && keys.length
+          ? `<h3>費用</h3>${costs(['labor'])}${f.type === 'inspect' ? `${costs(LEGAL)}<p class="sub gap">自賠責保険料は「保険」、重量税と印紙代は「税金」に数えます。</p>` : ''}${f.parts === '' ? '' : `${costs(['parts'])}<p class="sub gap">前に入れた部品代です。何の整備か分かれば、ここを空にして、下の「一緒にした整備」に入れてください。</p>`}`
+          : costs(keys)
+      }${quick ? '' : num('yen', keys.length ? '合計' : f.type === 'insure' ? '保険料' : '金額', '円')}
+      ${sideOf(f.type) === 'fix' ? `<p class="sub">${keys.length ? '内訳が分からないときは、合計だけで構いません。' : ''}金額を入れると、費用の履歴にも出ます。</p>${extras(f)}` : ''}
       <div class="pre" id="pre" aria-live="polite">${previewService()}</div>
       ${txt('place', { goods: '購入先', insure: '保険会社', park: '駐車場', toll: '支払先', cartax: '支払先', body: '購入先', license: '支払先' }[f.type] || 'お店', '任意', uniq((noOdo(f.type) ? mine.filter((x) => x.type === f.type) : [...mine.filter((x) => !noOdo(x.type)), ...S.vehicles().flatMap((v) => S.fills(v.id))]).map((x) => x.place)))}${txt('memo', 'メモ')}`
           : `<div class="pre" id="pre" aria-live="polite">${previewService()}</div>`
@@ -571,8 +604,8 @@ const sheets = {
       pickers = (r) => `<div class="picks"><select data-kind="${esc(r.id)}" aria-label="種類">${typeOptions(r.type)}</select>${carPick(`data-ride="${esc(r.id)}"`, r.vehicleId, canShare(r.type) ? '共通' : '乗り物を選ぶ')}</div>`,
       one = (r) => {
         const what = r.title || r.place || r.cat || '品目なし',
-          why = r.twin ? `${r.near ? `${md(r.twin.date)}に、同じ種類・同じ金額` : '同じ日・同じ金額'}の記録（${TYPES[r.twin.type]}${r.twin.title ? ` ${r.twin.title}` : ''}）があります` : r.gone ? '前に取り込んで、消した記録です' : '';
-        return `<div class="crow"><label><input type="checkbox" data-use="${esc(r.id)}" ${r.use ? 'checked' : ''}><span class="mid"><b class="num">${slash(r.date)}</b> ${esc(what)}<span class="sub">${esc([r.title && r.place, r.cat, r.guess ? '種類は推定' : ''].filter(Boolean).join('・'))}</span></span><b class="num">${n0(r.yen)}円</b></label>
+          why = r.inside ? `${md(r.twin.date)}の車検の内訳に、同じ金額の税金が入っています` : r.twin ? `${r.near ? `${md(r.twin.date)}に、同じ種類・同じ金額` : '同じ日・同じ金額'}の記録（${TYPES[r.twin.type]}${r.twin.title ? ` ${r.twin.title}` : ''}）があります` : r.gone ? '前に取り込んで、消した記録です' : '';
+        return `<div class="crow"><label><input type="checkbox" data-use="${esc(r.id)}" ${r.use ? 'checked' : ''}><span class="mid"><b class="num">${slash(r.date)}</b> ${esc(what)}<span class="sub">${esc([r.title && r.place, r.cat, r.guess ? '種類は推定' : '', r.visit && !INSPECTS.includes(r.type) && '点検・車検と一緒'].filter(Boolean).join('・'))}</span></span><b class="num">${n0(r.yen)}円</b></label>
         ${r.type === 'check' && r.use ? '<p class="warn-t">12か月点検か24か月点検か分かりません。選ばなければ「点検」として取り込みます。</p>' : ''}${why ? `<p class="warn-t">${esc(why)}</p>` : ''}${r.items.length > 1 ? `<p class="sub">同じ日・同じ店の${r.items.length}件をまとめています。${r.items.map((t) => `${esc(t.item || t.names.at(-1) || '品目なし')} ${n0(t.yen)}円`).join('、')} <button class="link" data-cut="${esc(r.id)}">分ける</button></p>` : r.cut ? `<p class="sub">分けた支出です。 <button class="link" data-cut="${esc(r.cut)}">まとめ直す</button></p>` : ''}
         ${r.use ? pickers(r) : ''}</div>`;
       };
@@ -639,14 +672,27 @@ async function submit() {
       if (hist !== 'fill' && !pageList(hist, [data], []).length) hist = hist === 'fix' ? 'cost' : 'fix';
       if (only !== groupOf(data.type)) only = '';
       if (!data.date.startsWith(year)) year = '';
-      const undo = await S.put([{ id: f.id || crypto.randomUUID(), kind: 'service', data }]);
+      const more = extraRecords(f, data);
+      if (more.err) return fail(more.err);
+      if (more.list.length) {
+        data.visit ||= crypto.randomUUID();
+        only = '';
+      }
+      // まとめて入れた記録の日付・乗り物・走行距離・お店を変えたら、同じ値だったほかの記録もそろえる
+      const old = f.id && f.visit ? S.allServices().find((x) => x.id === f.id) : null,
+        moved = old ? ['date', 'vehicleId', 'odo', 'place'].filter((k) => old[k] !== data[k] && data[k] !== null && (k !== 'vehicleId' || data[k])) : [],
+        mates = S.allServices().filter((x) => old && x.visit === f.visit && x.id !== f.id).flatMap(({ id, ...x }) => {
+          const ks = moved.filter((k) => x[k] === old[k] && !(k === 'odo' && noOdo(x.type)));
+          return ks.length ? [{ id, kind: 'service', data: { ...x, ...Object.fromEntries(ks.map((k) => [k, data[k]])) } }] : [];
+        });
+      const undo = await S.put([{ id: f.id || crypto.randomUUID(), kind: 'service', data }, ...more.list.map((d) => ({ id: crypto.randomUUID(), kind: 'service', data: { ...d, visit: data.visit } })), ...mates]);
       if (data.vehicleId) await S.pickVehicle(data.vehicleId);
       close();
       draw();
-      toastUndo('保存しました', undo);
+      toastUndo(more.list.length ? `${more.list.length + 1}件を保存しました` : mates.length ? `保存しました。まとめて入れた${mates.length}件もそろえました` : '保存しました', undo);
     } else if (f.kind === 'retype') {
       if (!f.to) return fail('種類を選んでください');
-      const items = sameCat(f.cat).map(({ id, ...data }) => ({ id, kind: 'service', data: { ...data, type: f.to, ...(canShare(f.to) && { vehicleId: '' }) } }));
+      const items = sameCat(f.cat).map(({ id, ...data }) => ({ id, kind: 'service', data: { ...data, type: f.to, ...(canShare(f.to) && { vehicleId: '' }), ...(f.to === 'cartax' && { levy: levyFor(data) }) } }));
       if (!items.length) return close();
       const undo = await S.put(items);
       only = S.services(S.vehicle().id).some((x) => x.type === 'unsorted') ? 'unsorted' : groupOf(f.to);
@@ -898,6 +944,16 @@ const acts = {
     draw();
     toastUndo('削除しました', undo);
   },
+  iadd: () => {
+    (form.items ||= []).push({ type: '', title: '', yen: '' });
+    drawSheet();
+    $(`[data-item="${form.items.length - 1}:type"]`).focus();
+  },
+  idel: (i) => {
+    form.items.splice(+i, 1);
+    drawSheet();
+    $('[data-iadd]').focus();
+  },
   vnew: () => open({ kind: 'vehicle', id: null, name: '', type: 'car' }),
   vedit: (id) => open({ ...S.vehicles().find((v) => v.id === id), kind: 'vehicle' }),
   type: (t) => {
@@ -982,8 +1038,24 @@ document.addEventListener('change', (e) => {
 sheetEl.addEventListener('input', (e) => {
   const k = e.target.dataset.f;
   if (form?.kind === 'book') rechoose(e.target);
+  if (e.target.dataset.item) {
+    const [i, key] = e.target.dataset.item.split(':'),
+      v = e.target.value;
+    form.items[i][key] = key === 'yen' ? digits(v) : key === 'filter' ? (v === '' ? undefined : v === 'true') : v;
+    if (key === 'type') {
+      drawSheet();
+      return $(`[data-item="${i}:type"]`).focus();
+    }
+    $('#pre').innerHTML = previewService();
+    return;
+  }
   if (!k) return;
   const num = ['km', 'litres', 'yen', ...Object.keys(COSTS)].includes(k);
+  if (k === 'levy') {
+    form.levy = e.target.value;
+    drawSheet();
+    return $('#f-levy').focus();
+  }
   if (k === 'vehicleId') {
     if (!form.id && form.kind === 'fill' && form.place === lastPlace(form.vehicleId)) form.place = lastPlace(e.target.value);
     form.vehicleId = e.target.value;

@@ -1,6 +1,6 @@
 // 家計簿アプリのファイルから、「車・バイク」の支出を整備・車検の記録にする。画面や保存に依存しない。
 // 取り出すのは「車・バイク」の支出の日付・金額・店・品目・メモ・カテゴリだけで、ほかの支出は読み飛ばす
-import { INSPECTS, canShare, costKeys } from './service.js';
+import { INSPECTS, canShare, costKeys, IN_INSPECT, levyIn } from './service.js';
 
 const okDay = (s) => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 const str = (v) => (typeof v === 'string' ? v.trim() : ''),
@@ -82,6 +82,8 @@ export function readBook(text) {
 
 // ---------- 種類分け ----------
 const RULES = [
+  // 「整備・修理」のようにまとめたカテゴリの名前や、修理用の道具は除く
+  ['repair', /パンク(?!防止)|板金|(?<!整備[・/と]?|メンテナンス[・/と]?)修理(?![・/と]?(整備|メンテ|キット|工具|用品))/],
   ['oil', /(?<!ブレーキ|フォーク|ギア|ギヤ|ミッション|チェーン)オイル(?!ヒーター|ジョッキ|パン)/],
   ['tire', /タイヤ/],
   ['wash', /洗車/],
@@ -97,7 +99,6 @@ function checkOf(s) {
 // 整備ではない支出。カテゴリの名前と、カテゴリが「車・バイク」だけの支出の品目に使う
 const road = (s) => (/免許|教習|講習/.test(s) ? 'license' : /駐車|駐輪/.test(s) ? 'park' : /高速(料金|代|道路)|有料道路|通行料|ETC/i.test(s) ? 'toll' : null);
 const hit = (s) => (/車検/.test(s) ? 'inspect' : checkOf(s) || RULES.find(([, re]) => re.test(s))?.[0]);
-const TAX = /自動車税/;
 // 車やバイクそのものの代金。用品や部品の購入は入れない
 const BODY = /車両本体|本体(代|価格|購入)|^本体$|車[両体](代|価格|購入)|^(自動車|車|バイク)(の)?(購入(代金?|費用?)?|代金?)$/;
 const COST = [
@@ -113,8 +114,9 @@ export function classify(t) {
     all = names.join(' '),
     bought = /購入/.test(all),
     cost = bought ? null : COST.find(([, re]) => names.some((n) => re.test(n)))?.[0] || null;
-  // 自動車税と軽自動車税。車検で払う重量税は「自動車重量税」なので、ここには入らない
-  if (names.some((n) => TAX.test(n))) return { type: 'cartax', cost: null };
+  // 税金。重量税と印紙代は車検で払うことが多いので、車検の印やまとめ方を見てから決める
+  const levy = names.map(levyIn).find(Boolean);
+  if (levy && (!IN_INSPECT[levy] || bought)) return { type: 'cartax', cost: null };
   if (names.some((n) => BODY.test(n))) return { type: 'body', cost: null };
   if (!bought && t.marks.includes('車検')) return { type: 'inspect', cost };
   const own = names.map(hit).find(Boolean);
@@ -128,7 +130,11 @@ export function classify(t) {
   const way = names.map(road).find(Boolean);
   if (way) return { type: way, cost };
   if (/工具|用品/.test(all)) return { type: 'goods', cost };
-  if ((!names.length || /税/.test(all)) && TAX.test(norm(t.item))) return { type: 'cartax', cost: null, guess: true };
+  // 重量税や印紙代だけの支出は、同じ日の車検とまとまらなければ、税金にする
+  if (levy) return { type: 'cartax', cost, weak: true };
+  const said = !names.length || /税/.test(all) ? levyIn(norm(t.item)) : null;
+  if (said) return { type: 'cartax', cost: IN_INSPECT[said] || null, weak: !!IN_INSPECT[said], guess: true };
+  if (names.some((n) => /^税金?$/.test(n))) return { type: 'cartax', cost: null };
   // 駐車場や税金などは、品目に「車検」などの言葉があっても推定しない
   if (names.length && !/整備|修理|メンテ|部品|工賃/.test(all)) return { type: 'unsorted', cost };
   const g = (!names.length && road(norm(t.item))) || hit(norm(t.item)) || hit(norm(t.memo));
@@ -156,6 +162,26 @@ export function vehicleOf(t, vehicles) {
   return said.length === 1 ? said[0].id : only(false, /バイク|二輪/.test(s));
 }
 
+const idOf = (t) => `book-${t.id.slice(-195)}`;
+// 車検や点検と一緒に払った整備を、それぞれの種類に分ける。基本料と法定費用は、車検の記録（s）に残す。
+// 何の部品か分からない部品代は、仮に消耗品交換とし、確認画面で選び直せるように推定の印を付ける
+function parted(list) {
+  if (!list.some((t) => t.type === 'inspect')) return { s: list, extra: [] };
+  const own = RULES.map(([k]) => k),
+    kind = (t) => {
+      if (['insurance', 'tax', 'stamp'].includes(t.cost)) return null;
+      const k = own.includes(t.type) ? t.type : hit(norm(t.item));
+      return own.includes(k) ? k : t.cost === 'parts' && !k ? 'parts' : null;
+    },
+    s = list.filter((t) => !kind(t)),
+    extra = own.map((k) => list.filter((t) => kind(t) === k).map((t) => (t.type === k ? t : { ...t, type: k, weak: false, guess: true }))).filter((g) => g.length);
+  // 同じ支払いだったことを残す
+  if (s.length && extra.length) {
+    const visit = `visit-${s.map(idOf).sort()[0]}`.slice(0, 200);
+    for (const g of [s, ...extra]) g.visit = visit;
+  }
+  return { s, extra };
+}
 // 部品代と工賃、車検の各費用のように、同じ日・同じ店の別々の支出を1件にまとめる
 function gather(list) {
   const days = new Map(),
@@ -175,7 +201,9 @@ function gather(list) {
     for (const same of at.values()) {
       const cars = uniq(same.map((t) => t.vehicleId)),
         sets = cars.length > 1 ? ['', ...cars].map((v) => same.filter((t) => t.vehicleId === v)) : [same];
-      for (const s of sets) {
+      for (const every of sets) {
+        const { s, extra } = parted(every);
+        out.push(...extra);
         const inspect = s.some((t) => t.type === 'inspect'),
           strong = uniq(s.filter((t) => !t.weak).map((t) => t.type)),
           groups = inspect || strong.length < 2 ? [s] : [...strong.map((k) => s.filter((t) => !t.weak && t.type === k)), ...s.filter((t) => t.weak).map((t) => [t])];
@@ -201,7 +229,6 @@ export const suggest = (cat) => {
 //   pick: 記録ごとの選び直し { type, vehicleId, use }、cut: まとめずに分ける記録のID
 export function plan(book, vehicles, services, booked, pick = {}, cut = new Set()) {
   const fresh = book.list.filter((t) => !booked.get(t.id)).map((t) => ({ ...t, ...classify(t), vehicleId: vehicleOf(t, vehicles) })),
-    idOf = (t) => `book-${t.id.slice(-195)}`,
     hand = services.filter((x) => !x.src),
     used = new Set();
   const groups = gather(fresh).flatMap((g) => {
@@ -217,6 +244,7 @@ export function plan(book, vehicles, services, booked, pick = {}, cut = new Set(
       id,
       items: g,
       cut: from,
+      visit: g.visit || '',
       type,
       // 免許・講習は、選び直すまで「共通」にする
       vehicleId: p.vehicleId ?? (canShare(type) ? '' : uniq(g.map((t) => t.vehicleId))[0] || ''),
@@ -246,6 +274,13 @@ export function plan(book, vehicles, services, booked, pick = {}, cut = new Set(
   };
   match(false);
   match(true);
+  // 手で入れた車検の内訳に、同じ額の重量税や印紙代が入っていないか
+  for (const r of rows) {
+    if (r.twin || r.type !== 'cartax') continue;
+    const k = IN_INSPECT[levyFor(r)],
+      x = k && hand.find((y) => y.type === 'inspect' && y[k] === r.yen && (!r.vehicleId || y.vehicleId === r.vehicleId) && gap(y.date, r.date) <= 60);
+    if (x) Object.assign(r, { twin: x, inside: true });
+  }
   for (const r of rows) {
     r.use = pick[r.id]?.use ?? !(r.gone || r.twin);
     r.noCar = !r.vehicleId && !canShare(r.type);
@@ -254,9 +289,11 @@ export function plan(book, vehicles, services, booked, pick = {}, cut = new Set(
   return { rows, have: book.list.length - fresh.length, ready: rows.filter((r) => r.use && !r.noCar), noCar: rows.filter((r) => r.use && r.noCar) };
 }
 
+// どの税金か。カテゴリ、品目、メモの順に読み、分からなければ「ほかの税金」にする
+export const levyFor = (r) => levyIn(norm(`${r.cat} ${r.title}`)) || levyIn(norm(r.memo)) || 'other';
 // 保存する形にする。src は二重に取り込まないための支出のID、cat は家計簿でのカテゴリ
 export function toData(r) {
   const cost = Object.fromEntries(['insurance', 'tax', 'stamp', 'parts', 'labor'].map((k) => [k, null]));
   for (const t of r.items) if (costKeys(r.type, 'shop').includes(t.cost)) cost[t.cost] += t.yen;
-  return { vehicleId: r.vehicleId, type: r.type, date: r.date, by: 'shop', title: r.title, odo: null, yen: r.yen, ...cost, until: '', place: r.place, memo: r.memo, src: r.items.map((t) => t.id), cat: r.cat };
+  return { vehicleId: r.vehicleId, type: r.type, date: r.date, by: 'shop', title: r.title, odo: null, yen: r.yen, ...cost, until: '', place: r.place, memo: r.memo, src: r.items.map((t) => t.id), cat: r.cat, ...(r.type === 'cartax' && { levy: levyFor(r) }), ...(r.visit && { visit: r.visit }) };
 }
