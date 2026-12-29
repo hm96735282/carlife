@@ -89,7 +89,7 @@ with sync_playwright() as p:
         go(m, v); m.screenshot(path=out / f"sp-{v}.png", full_page=v == "analysis"); eq(m.evaluate("document.documentElement.scrollWidth-innerWidth"), 0, "横はみ出し")
     m.set_viewport_size({"width": 340, "height": 700}); eq(m.evaluate("document.documentElement.scrollWidth-innerWidth"), 0, "340pxでの横はみ出し"); m.set_viewport_size({"width": 390, "height": 844})
     go(m, "home"); m.click("[data-cars]"); m.screenshot(path=out / "sp-cars.png"); m.click("[data-close]")
-    m.click("[data-new]"); m.fill("#f-km", "5650"); m.fill("#f-litres", "５"); m.fill("#f-unit", "170"); assert "大きい値" in m.inner_text("#pre"); m.click("[data-ok]"); assert m.is_visible("#sheet"); m.fill("#f-km", "5900"); m.screenshot(path=out / "sp-form.png"); m.click("[data-close]")
+    m.click("[data-new]"); m.fill("#f-km", "5650"); m.fill("#f-litres", "５"); m.fill("#f-yen", "850"); eq(m.locator("#f-unit").count(), 0, "単価の欄はない"); assert "大きい値" in m.inner_text("#pre") and "単価 170.0円/L" in m.inner_text("#pre"); m.click("[data-ok]"); assert m.is_visible("#sheet"); m.fill("#f-km", "5900"); m.screenshot(path=out / "sp-form.png"); m.click("[data-close]")
     # 消した記録は、控えのファイルから戻せる
     go(m, "history"); m.locator("[data-edit]").first.click(); m.click("[data-del]"); m.wait_for_timeout(100); n = m.locator("[data-edit]").count(); load(m, f2); assert "消した記録を戻しますか" in m.inner_text("#sheet"); m.screenshot(path=out / "sp-restore.png"); m.click("[data-ok]"); m.wait_for_timeout(150); go(m, "history"); eq(m.locator("[data-edit]").count(), n + 1, "消した記録を戻す")
     # 片方で消した乗り物に、もう片方で記録を付けていたら、統合後も見える

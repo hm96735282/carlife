@@ -93,26 +93,6 @@ export function byYear(months) {
 export const twinOf = (list, f) => list.find((x) => x.id !== f.id && x.date === f.date && x.yen === f.yen && x.litres === f.litres);
 
 export const digits = (s) => s.normalize('NFKC').replace(/[^\d.]/g, '');
-const KEYS = ['litres', 'unit', 'yen'],
-  round = { litres: 2, unit: 1, yen: 0 };
-// 給油量・単価・金額は、2つ入れると残りの1つを計算する。自分で入れた給油量は書き換えない
-export function third(f, k) {
-  f.used = [...f.used.filter((x) => x !== k), k].slice(-2);
-  if (f.auto === k) f.auto = null;
-  if (f.used.length < 2) return;
-  let t = KEYS.find((x) => !f.used.includes(x));
-  if (t === 'litres' && f.litres !== '' && f.auto !== 'litres') {
-    t = k === 'yen' ? 'unit' : 'yen';
-    f.used = ['litres', k];
-  }
-  const a = +f.litres,
-    b = +f.unit,
-    c = +f.yen,
-    v = t === 'yen' ? a * b : t === 'unit' ? c / a : c / b,
-    p = 10 ** round[t];
-  f[t] = v > 0 && Number.isFinite(v) ? (Math.round(v * p) / p).toFixed(round[t]) : '';
-  f.auto = t;
-}
 
 // 前の記録。「前回からの距離」の起点にする
 export function before(list, f) {
