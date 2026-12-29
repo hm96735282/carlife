@@ -35,9 +35,17 @@ test('走行距離のない整備は、前後の記録の間を日数で按分�
 });
 test('前回の交換からの走行距離。推測を使った差には印を付け、分からない差は出さない', () => {
   const x = (id, date, odo, type = 'oil') => ({ id, type, date, odo }), f = [{ id: 'f', date: '2026-01-01', odo: 1000 }, { id: 'g', date: '2026-03-01', odo: 5003 }], a = x('a', '2026-01-01', 1000), b = x('b', '2026-02-01', 3005), t = x('t', '2026-01-20', 2000, 'tire');
-  assert.deepEqual(sinceLast(b, [a, b, t], f), { km: 2005, about: false, date: '2026-01-01' }); assert.equal(sinceLast(a, [a, b, t], f), null); assert.equal(sinceLast(t, [a, b, t], f), null); assert.equal(sinceLast(x('w', '2026-02-01', 1, 'wash'), [x('v', '2026-01-01', 1, 'wash')], f), null);
-  assert.deepEqual(sinceNow('oil', [a, b, t], f), { km: 1998, about: false, date: '2026-02-01', at: '2026-03-01' }); assert.equal(sinceNow('tire', [a, b], f), null); assert.deepEqual(sinceNow('oil', [a, b], []), { km: null, about: false, date: '2026-02-01', at: '' });
-  const c = x('c', '2026-02-01', null); const l = sinceLast(c, [a, c], f); assert.equal(l.about, true); assert.equal(l.km, 2100); assert.equal(sinceNow('oil', [a, c], f).about, true);
+  assert.deepEqual(sinceLast('oil', b, [a, b, t], f), { km: 2005, about: false, date: '2026-01-01', gap: 0 }); assert.equal(sinceLast('oil', a, [a, b, t], f), null); assert.equal(sinceLast('tire', t, [a, b, t], f), null); assert.equal(sinceLast('oil', x('w', '2026-02-01', 1, 'wash'), [x('v', '2026-01-01', 1, 'wash')], f), null);
+  assert.deepEqual(sinceNow('oil', [a, b, t], f), { km: 1998, about: false, date: '2026-02-01', at: '2026-03-01', gap: 0 }); assert.equal(sinceNow('tire', [a, b], f), null); assert.deepEqual(sinceNow('oil', [a, b], []), { km: null, about: false, date: '2026-02-01', at: '', gap: 0 });
+  const c = x('c', '2026-02-01', null); const l = sinceLast('oil', c, [a, c], f); assert.equal(l.about, true); assert.equal(l.km, 2100); assert.equal(sinceNow('oil', [a, c], f).about, true);
   // 前の交換の距離が不明なら、さらに前とは比べない。同じ日の記録どうしは比べない
-  const o = x('o', '2025-12-01', null), z = x('z', '2025-11-01', 500); assert.equal(sinceLast(a, [z, o, a], [f[0], f[1]]).about, true); assert.equal(sinceLast(a, [o, a], f).km, null); assert.equal(sinceLast(x('a2', '2026-01-01', 1000), [a], f), null);
+  const o = x('o', '2025-12-01', null), z = x('z', '2025-11-01', 500); assert.equal(sinceLast('oil', a, [z, o, a], [f[0], f[1]]).about, true); assert.equal(sinceLast('oil', a, [o, a], f).km, null); assert.equal(sinceLast('oil', x('a2', '2026-01-01', 1000), [a], f), null);
+});
+test('オイルフィルターの交換は、していない・未記入を区別し、交換した記録どうしの距離を出す', () => {
+  const x = (id, date, odo, filter) => ({ id, type: 'oil', date, odo, filter }), a = x('a', '2026-01-01', 1000, true), b = x('b', '2026-02-01', 3000, false), c = x('c', '2026-03-01', 5000), d = x('d', '2026-04-01', 7000, true), now = [{ date: '2026-05-01', odo: 8000 }];
+  assert.deepEqual(sinceLast('filter', d, [a, b, d], now), { km: 6000, about: false, date: '2026-01-01', gap: 0 }); assert.equal(sinceLast('filter', d, [a, b, c, d], now).gap, 1); assert.equal(sinceLast('filter', b, [a, b], now), null); assert.equal(sinceLast('oil', d, [a, b, c, d], now).km, 2000);
+  assert.deepEqual([sinceNow('filter', [a, b, c], now).km, sinceNow('filter', [a, b, c], now).gap, sinceNow('filter', [b, c], now)], [7000, 1, null]);
+  // 選ばなければ何も書かない。オイル交換のほかには残さない。書き出しは版7になる
+  assert.equal('filter' in p({}).data, false); assert.deepEqual([p({ filter: true }).data.filter, p({ filter: false }).data.filter, 'filter' in p({ filter: true, type: 'tire' }).data], [true, false, false]);
+  const t = packRecords([v, { ...s(), data: p({ filter: false }).data }]); assert.equal(JSON.parse(t).version, 7); assert.equal(unpackRecords(t).records[1].data.filter, false); assert.throws(() => unpackRecords(packRecords([v, s({ filter: true })]))); assert.throws(() => unpackRecords(packRecords([v, { ...s(), data: { ...p({}).data, filter: 1 } }])));
 });

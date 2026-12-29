@@ -4,8 +4,9 @@ import { COSTS, TYPES, canShare } from './service.js';
 // 版2から、金額が分からない給油（yen が0）を持てる。版3から、整備と車検の記録を持てる。
 // 版4から、点検・保険・未分類の種類と、家計簿から取り込んだ記録（src と cat）を持てる。版5から、駐車場と高速料金の種類を持てる。
 // 版6から、免許・講習の種類と、乗り物を決めない共通の記録（vehicleId が空）を持てる。
+// 版7から、オイル交換に、フィルターを交換したかどうか（filter）を持てる。
 // 必要な版だけを書くので、古いアプリは、読めないファイルのときだけ更新を案内する
-export const VERSION = 6;
+export const VERSION = 7;
 const text = (v, n) => typeof v === 'string' && v.length <= n;
 const day = (s) => typeof s === 'string' && /^\d{4}-\d\d-\d\d$/.test(s) && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
 const pos = (v) => Number.isFinite(v) && v > 0;
@@ -16,15 +17,17 @@ const CHECK = {
     text(d.vehicleId, 200) && day(d.date) && pos(d.odo) && pos(d.litres) && (d.yen === 0 || pos(d.yen)) && typeof d.full === 'boolean' && typeof d.missed === 'boolean' && text(d.place, 200) && text(d.memo, 2000),
   service: (d) =>
     text(d.vehicleId, 200) && Object.hasOwn(TYPES, d.type) && day(d.date) && ['shop', 'self'].includes(d.by) && text(d.title, 200) && (d.odo === null || pos(d.odo)) && cost(d.yen) && Object.keys(COSTS).every((k) => cost(d[k])) && (d.until === '' || day(d.until)) && text(d.place, 200) && text(d.memo, 2000) &&
+    (d.filter === undefined || (d.type === 'oil' && typeof d.filter === 'boolean')) &&
     (d.src === undefined || (Array.isArray(d.src) && d.src.length > 0 && d.src.every((x) => text(x, 200)) && text(d.cat, 200))),
 };
+const v7 = ({ kind, data: d }) => kind === 'service' && d.filter !== undefined;
 const v6 = ({ kind, data: d }) => kind === 'service' && d.type === 'license';
 const v5 = ({ kind, data: d }) => kind === 'service' && ['park', 'toll'].includes(d.type);
 const v4 = ({ kind, data: d }) => kind === 'service' && (!!d.src || ['check12', 'check24', 'check', 'insure', 'unsorted'].includes(d.type));
 const strip = ({ id, kind, data, updatedAt, deleted }) => ({ id, kind, data, updatedAt, deleted: !!deleted });
 
 export const packRecords = (records, createdAt = Date.now()) =>
-  JSON.stringify({ app: 'carlife', version: records.some(v6) ? 6 : records.some(v5) ? 5 : records.some(v4) ? 4 : records.some((r) => r.kind === 'service') ? 3 : records.some((r) => r.kind === 'fill' && r.data.yen === 0) ? 2 : 1, createdAt, records: records.map(strip) });
+  JSON.stringify({ app: 'carlife', version: records.some(v7) ? 7 : records.some(v6) ? 6 : records.some(v5) ? 5 : records.some(v4) ? 4 : records.some((r) => r.kind === 'service') ? 3 : records.some((r) => r.kind === 'fill' && r.data.yen === 0) ? 2 : 1, createdAt, records: records.map(strip) });
 
 export function unpackRecords(s) {
   let j = null;
