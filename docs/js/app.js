@@ -1,6 +1,6 @@
 // 画面と操作。計算は fuel.js、保存は store.js、書き出しの形は pack.js
 import { chart } from './charts.js';
-import { before, byYear, digits, distances, economy, parseForm, summary, third, twinOf } from './fuel.js';
+import { before, byYear, digits, distances, economy, parseForm, summary, twinOf } from './fuel.js';
 import { COSTS, LEGAL, TYPES, canSelf, costKeys, daysTo, expiry, parseService, reshape, rest, sortServices, total } from './service.js';
 import * as S from './store.js';
 
@@ -224,8 +224,8 @@ function draw() {
 // ---------- 入力画面 ----------
 const shell = (title, body, ok = '保存') => `<div class="sh"><button data-close>閉じる</button><h2>${title}</h2>${ok ? `<button data-ok>${ok}</button>` : '<span></span>'}</div><div class="body">${body}</div>`;
 const lastPlace = (id) => economy(S.fills(id)).at(-1)?.place || '';
-const newFill = (vehicleId = S.vehicle().id) => ({ kind: 'fill', id: null, vehicleId, date: today(), mode: 'odo', km: '', litres: '', unit: '', yen: '', full: true, missed: false, place: lastPlace(vehicleId), memo: '', used: [], auto: null });
-const editFill = (f) => ({ ...f, kind: 'fill', mode: 'odo', km: String(f.odo), litres: f.litres.toFixed(2), yen: f.yen ? String(f.yen) : '', unit: f.yen ? unit(f) : '', used: f.yen ? ['litres', 'yen'] : ['litres'], auto: f.yen ? 'unit' : null, free: !f.yen });
+const newFill = (vehicleId = S.vehicle().id) => ({ kind: 'fill', id: null, vehicleId, date: today(), mode: 'odo', km: '', litres: '', yen: '', full: true, missed: false, place: lastPlace(vehicleId), memo: '' });
+const editFill = (f) => ({ ...f, kind: 'fill', mode: 'odo', km: String(f.odo), litres: f.litres.toFixed(2), yen: f.yen ? String(f.yen) : '', free: !f.yen });
 const newService = (type = '', vehicleId = S.vehicle().id) => ({ kind: 'service', id: null, vehicleId, type, by: 'shop', date: today(), title: '', km: '', yen: '', ...Object.fromEntries(Object.keys(COSTS).map((k) => [k, ''])), auto: true, until: '', place: '', memo: '' });
 const editService = (x) => {
   const s = (v) => (v === null ? '' : String(v));
@@ -244,29 +244,31 @@ const HINT = { wash: '手洗い、洗車機など', oil: '銘柄、量など', t
 const parsed = () => parseForm(form, S.fills(form.vehicleId), today());
 function preview() {
   const { data, err, ok } = parsed(),
-    list = S.fills(form.vehicleId);
-  if (err) return `<span class="err">${esc(err)}</span>`;
-  if (!ok) return '<span class="sub">走行距離と、給油量・単価・金額のうち2つを入れると、燃費が出ます</span>';
+    list = S.fills(form.vehicleId),
+    // 給油量か金額の入れ間違いに気づけるように、計算した単価を出す
+    price = data.litres > 0 && data.yen > 0 ? `<br><span class="sub num">単価 ${unit(data)}円/L（金額÷給油量）</span>` : '';
+  if (err) return `<span class="err">${esc(err)}</span>${price}`;
+  if (!ok) return `<span class="sub">走行距離、給油量、金額を入れると、燃費が出ます</span>${price}`;
   const me = { ...data, id: form.id || '\uffff' },
     e = economy([...list.filter((x) => x.id !== form.id), me]).find((x) => x.id === me.id),
     twin = twinOf(list, me) ? '<br><span class="warn-t">同じ日・同じ金額・同じ量の記録が、すでにあります</span>' : '';
   return (
     (e.kmL
       ? `<span class="sub">今回の燃費</span><br><b class="num">${n1(e.kmL)} km/L</b> <span class="sub num">${n0(e.span)} km走行</span>`
-      : `<span class="sub">${data.missed ? '記録漏れがあるため、今回の燃費は計算しません' : data.full ? '次の満タン給油から燃費が出ます' : '次に満タンにしたとき、今回の分も合わせて計算します'}</span>`) + twin
+      : `<span class="sub">${data.missed ? '記録漏れがあるため、今回の燃費は計算しません' : data.full ? '次の満タン給油から燃費が出ます' : '次に満タンにしたとき、今回の分も合わせて計算します'}</span>`) + price + twin
   );
 }
 const sheets = {
   fill(f) {
     const p = before(S.fills(f.vehicleId), f),
-      num = (k, l, u, ph = '') => `<label class="f"><span>${l}</span><input id="f-${k}" data-f="${k}" inputmode="decimal" autocomplete="off" value="${esc(f[k])}" placeholder="${ph}" class="${f.auto === k ? 'auto' : ''}"><span>${u}</span></label>`,
+      num = (k, l, u, ph = '') => `<label class="f"><span>${l}</span><input id="f-${k}" data-f="${k}" inputmode="decimal" autocomplete="off" value="${esc(f[k])}" placeholder="${ph}"><span>${u}</span></label>`,
       txt = (k, l, extra = '') => `<label class="f"><span>${l}</span><input class="txt" id="f-${k}" data-f="${k}" value="${esc(f[k])}" placeholder="任意" maxlength="${k === 'memo' ? 2000 : 200}" ${extra}></label>`,
       chk = (k, l) => `<label class="chk"><input type="checkbox" id="f-${k}" data-f="${k}" ${f[k] ? 'checked' : ''}><span>${l}</span></label>`,
       places = [...new Set(S.vehicles().flatMap((v) => S.fills(v.id).map((x) => x.place)))].filter(Boolean);
     return shell(
       f.id ? '給油を直す' : '給油を入力',
       `${recSeg(f)}${carSelect(f)}${segs('', '距離の入れ方', 'mode', f.mode, [['odo', '総走行距離'], ['trip', '前回からの距離']])}
-      ${num('km', f.mode === 'odo' ? '総走行距離' : '前回から', 'km', f.mode === 'odo' && p ? `前回 ${n0(p.odo)}` : '')}${num('litres', '給油量', 'L')}${num('unit', '単価', '円/L')}${num('yen', '金額', '円')}
+      ${num('km', f.mode === 'odo' ? '総走行距離' : '前回から', 'km', f.mode === 'odo' && p ? `前回 ${n0(p.odo)}` : '')}${num('litres', '給油量', 'L')}${num('yen', '金額', '円')}
       <div class="pre" id="pre" aria-live="polite">${preview()}</div>
       ${chk('full', '満タンにした')}${chk('missed', '前回との間に、記録していない給油がある')}
       <label class="f"><span>日付</span><input type="date" id="f-date" data-f="date" value="${esc(f.date)}" max="${today()}"></label>
@@ -573,7 +575,7 @@ document.addEventListener('change', (e) => {
 sheetEl.addEventListener('input', (e) => {
   const k = e.target.dataset.f;
   if (!k) return;
-  const num = ['km', 'litres', 'unit', 'yen', ...Object.keys(COSTS)].includes(k);
+  const num = ['km', 'litres', 'yen', ...Object.keys(COSTS)].includes(k);
   if (k === 'vehicleId') {
     if (!form.id && form.kind === 'fill' && form.place === lastPlace(form.vehicleId)) form.place = lastPlace(e.target.value);
     form.vehicleId = e.target.value;
@@ -602,14 +604,6 @@ sheetEl.addEventListener('input', (e) => {
     return;
   }
   if (form.kind !== 'fill') return;
-  if (num && k !== 'km') {
-    third(form, k);
-    for (const x of ['litres', 'unit', 'yen']) {
-      const el = $(`#f-${x}`);
-      if (x !== k) el.value = form[x];
-      el.classList.toggle('auto', form.auto === x);
-    }
-  }
   $('#pre').innerHTML = preview();
 });
 sheetEl.addEventListener('keydown', (e) => {
