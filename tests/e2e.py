@@ -80,7 +80,7 @@ with sync_playwright() as p:
     for r in ("all", "1y"):
         g.click(f'[data-range="{r}"]'); g.wait_for_timeout(60); sm = g.inner_text(".tiles")
         for k, t in (("eco", "ごとの燃費"), ("yen", "ごとのガソリン代"), ("km", "ごとの走行距離")):
-            g.click(f'[data-metric="{k}"]'); g.wait_for_timeout(60); assert t in g.inner_text("#main h2") and g.locator(".bars li").count() >= 1, (r, k); eq(g.inner_text(".tiles"), sm, "サマリーは変わらない"); eq(g.locator("#main .seg").count(), 1, "期間の切り替えは1つ")
+            g.click(f'[data-metric="{k}"]'); g.wait_for_timeout(60); assert t in g.inner_text("#main h2") and g.locator("#c0 .dot" if k == "eco" else "#c0 .col").count() >= 1, (r, k); eq(g.inner_text(".tiles"), sm, "サマリーは変わらない"); eq(g.locator("#main .seg").count(), 1, "期間の切り替えは1つ")
     g.screenshot(path=out / "pc-analysis.png", full_page=True); go(g, "settings"); g.screenshot(path=out / "pc-settings.png")
     # スマートフォンへ渡し、両方で直して統合する
     f1 = export(g); c2, m = page(b, viewport={"width": 390, "height": 844}, user_agent=IPHONE, has_touch=True); m.goto(U); m.wait_for_selector(".empty"); load(m, f1); m.click("[data-ok]"); m.wait_for_timeout(200)
