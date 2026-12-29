@@ -46,11 +46,27 @@ test('免許・講習は「共通」にし、乗り物を選ばなくても取�
 test('自動車税は、軽自動車税も含めて分ける。車検の重量税と、車検の印は混ぜない', () => {
   const c = (names, o) => classify({ names, marks: [], item: '', memo: '', ...o }).type;
   assert.deepEqual([c(['自動車税']), c(['税金', '軽自動車税']), c(['自動車税'], { marks: ['車検'] }), c(['税金'], { item: '自動車税 種別割' }), c([], { item: '軽自動車税' })], Array(5).fill('cartax'));
-  assert.deepEqual([c(['車検法定費用', '自動車重量税'], { marks: ['車検'] }), c(['自動車重量税'])].includes('cartax'), false);
+  assert.equal(c(['車検法定費用', '自動車重量税'], { marks: ['車検'] }), 'inspect'); assert.deepEqual([c(['自動車重量税']), c(['購入法定費用', '自動車重量税']), c(['購入法定費用', '自動車取得税']), c(['税金']), c(['税金'], { item: '重量税' }), c(['環境性能割'])], Array(6).fill('cartax'));
   const vs = [{ id: 'c', name: '車', type: 'car' }, { id: 'b', name: 'バイク', type: 'bike' }], w = (names, marks = []) => vehicleOf({ names, marks, item: '', memo: '' }, vs); assert.deepEqual([w(['自動車税']), w(['自動車税'], ['バイク']), w(['軽自動車税'])], ['c', 'b', '']);
 });
 test('本体代は、車やバイクそのものの代金だけにする', () => {
   const c = (names, item = '') => classify({ names, marks: [], item, memo: '' }).type;
   assert.deepEqual([c(['本体代']), c(['購入', '車両本体価格']), c(['車両代']), c(['バイク購入']), c(['購入費用'], '車両本体'), c([], '本体代')], Array(6).fill('body'));
   assert.deepEqual([c(['購入法定費用']), c(['購入法定費用', '自賠責保険料']), c(['工具・整備用品'], 'ドラレコ本体'), c(['タイヤ']), c(['整備', '部品代'])].includes('body'), false);
+});
+test('重量税は、同じ日の車検とはまとめ、単独なら税金にする。どの税金かも読む', () => {
+  const vs = [{ id: 'c', name: '車', type: 'car' }], t = (id, date, yen, names, o) => ({ id, date, yen, names, marks: [], place: '店', item: '', memo: '', ...o }), go = (list, hand = []) => plan({ list }, vs, hand, new Map()).rows, lv = (r) => toData(r).levy;
+  const j = go([t('a', '2026-01-01', 24600, ['税金', '重量税']), t('b', '2026-01-01', 30000, ['車検'])]); assert.equal(j.length, 1); assert.deepEqual([j[0].type, toData(j[0]).tax, 'levy' in toData(j[0])], ['inspect', 24600, false]);
+  const one = go([t('a', '2026-01-01', 24600, ['税金', '重量税'])]); assert.deepEqual([one[0].type, lv(one[0]), toData(one[0]).tax], ['cartax', 'weight', null]);
+  assert.deepEqual([['自動車税'], ['軽自動車税'], ['購入法定費用', '自動車取得税'], ['自動車税環境性能割'], ['税金']].map((n) => lv(go([t('a', '2026-01-01', 1, n)])[0])), ['car', 'kei', 'env', 'env', 'other']);
+  // 手で入れた車検に、同じ額の重量税があれば、はじめは選ばない
+  const h = go([t('a', '2026-01-10', 24600, ['重量税'])], [{ id: 'h', type: 'inspect', vehicleId: 'c', date: '2026-01-01', yen: 90000, tax: 24600 }])[0]; assert.deepEqual([h.inside, h.use], [true, false]);
+});
+test('車検と一緒に払った整備は、それぞれの種類に分け、同じ支払いの印を残す', () => {
+  const t = (id, yen, names, item = '') => ({ id, date: '2026-01-01', yen, names, marks: ['車検'], place: '店', item, memo: '' }), rows = plan({ list: [t('a', 24600, ['車検法定費用', '自動車重量税']), t('b', 30000, ['整備', '工賃'], '24か月点検'), t('c', 4000, ['整備', '部品代'], 'エンジンオイル'), t('d', 1500, ['整備', '工賃'], 'オイル交換'), t('e', 2000, ['整備', '部品代'], 'ワイパー'), t('f', 900, ['整備', '部品代'], '謎の品')] }, [{ id: 'c', name: '車', type: 'car' }], [], new Map()).rows, by = (k) => toData(rows.find((r) => r.type === k));
+  assert.equal(rows.length, 3); assert.deepEqual([by('inspect').yen, by('inspect').tax, by('inspect').labor, by('inspect').parts], [54600, 24600, 30000, null]); assert.deepEqual([by('oil').yen, by('oil').parts, by('oil').labor], [5500, 4000, 1500]); assert.equal(by('parts').yen, 2900); assert.equal(new Set(rows.map((r) => toData(r).visit)).size, 1); assert.ok(by('oil').visit); assert.equal(rows.reduce((n, r) => n + r.yen, 0), 63000);
+});
+test('修理を分ける。「整備・修理」のようなまとめた名前や、修理の道具は、修理と決めない', () => {
+  const c = (names, item = '') => classify({ names, marks: [], item, memo: '' }).type;
+  assert.deepEqual([c(['修理']), c(['整備'], 'タイヤのパンク修理'), c(['整備・修理'], 'バンパー修理'), c(['車の修理代'])], Array(4).fill('repair')); assert.deepEqual([c(['整備・修理'], 'オイル交換'), c(['修理・メンテナンス']), c(['工具・整備用品'], 'パンク修理キット')], ['oil', 'unsorted', 'goods']);
 });

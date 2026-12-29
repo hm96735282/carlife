@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { packRecords, unpackRecords } from '../docs/js/pack.js';
-import { expiry, guessOdo, pageList, parseService, reshape, rest, sinceLast, sinceNow, total, totals } from '../docs/js/service.js';
+import { expiry, guessOdo, pageList, parseItems, parseService, reshape, rest, sinceLast, sinceNow, splitLegal, total, totals } from '../docs/js/service.js';
 const form = (o) => ({ id: null, vehicleId: 'v', type: 'oil', by: 'shop', date: '2026-02-01', title: '', km: '', yen: '', insurance: '', tax: '', stamp: '', parts: '', labor: '', auto: true, until: '', place: '', memo: '', ...o });
 const p = (o, s = [], f = []) => parseService(form(o), s, f, '2026-12-31');
 test('内訳を入れると合計が出る', () => { const f = form({ parts: '5000', labor: '1800' }); total(f); assert.equal(f.yen, '6800'); assert.equal(rest(p(f).data), 0); assert.equal(p({ parts: '500' }).data.yen, 500); });
@@ -53,5 +53,30 @@ test('種類ごとの合計は、ガソリンも含めて多い順に出し、�
   const x = (type, yen, date = '2026-05-01', o) => ({ id: type, vehicleId: 'v', type, yen, date, ...o }), l = [x('wash', 700), x('wash', 800, '2025-05-01'), x('wash', null), x('inspect', 90000), x('check12', 15000), x('license', 3000, '2026-05-01', { vehicleId: '' }), x('tire', null)], f = [{ date: '2026-05-02', yen: 5000 }, { date: '2026-05-03', yen: 0 }];
   assert.deepEqual(totals(l, f).map((o) => [o.type, o.yen, o.n, o.none, o.shared]), [['inspect', 105000, 2, 0, 0], ['fuel', 5000, 1, 1, 0], ['license', 3000, 1, 0, 1], ['wash', 1500, 2, 1, 0], ['tire', 0, 0, 1, 0]]); assert.equal(totals(l, f, '2025').length, 1); assert.deepEqual(totals([], []), []);
 });
-test('自動車税は、日付と金額だけで記録でき、書き出しは版9になる', () => { const { data, err } = p({ type: 'cartax', yen: '30500', km: '5' }); assert.deepEqual([err, data.odo, data.yen], ['', null, 30500]); const t = packRecords([v, { ...s(), data }]); assert.equal(JSON.parse(t).version, 9); assert.equal(unpackRecords(t).records.length, 2); assert.match(p({ type: 'cartax', vehicleId: '' }).err, /乗り物/); });
+test('税金は、日付と金額だけで記録でき、書き出しは版9になる', () => { const { data, err } = p({ type: 'cartax', yen: '30500', km: '5' }); assert.deepEqual([err, data.odo, data.yen], ['', null, 30500]); const t = packRecords([v, { ...s(), data }]); assert.equal(JSON.parse(t).version, 9); assert.equal(unpackRecords(t).records.length, 2); assert.match(p({ type: 'cartax', vehicleId: '' }).err, /乗り物/); });
 test('本体代の記録は、書き出しが版10になる', () => { const { data, err } = p({ type: 'body', yen: '1500000', km: '5' }); assert.deepEqual([err, data.odo], ['', null]); const t = packRecords([v, { ...s(), data }]); assert.equal(JSON.parse(t).version, 10); assert.equal(unpackRecords(t).records.length, 2); });
+test('どの税金かを持てる。前の版の自動車税はそのまま読め、ほかの種類には残さない', () => {
+  const pk = (data) => packRecords([v, { ...s(), data }]), old = p({ type: 'cartax', yen: '30500' }).data; assert.equal('levy' in old, false); assert.equal(JSON.parse(pk(old)).version, 9); assert.deepEqual(unpackRecords(pk(old)).records[1].data, old);
+  const d = p({ type: 'cartax', yen: '24600', levy: 'weight' }).data; assert.equal(d.levy, 'weight'); assert.equal(JSON.parse(pk(d)).version, 11); assert.equal(unpackRecords(pk(d)).records[1].data.levy, 'weight'); assert.equal('levy' in p({ type: 'wash', levy: 'car' }).data, false); assert.equal('levy' in p({ type: 'cartax', levy: 'toString' }).data, false);
+  assert.throws(() => unpackRecords(pk({ ...d, levy: 'x' }))); assert.throws(() => unpackRecords(pk({ ...d, type: 'wash' })));
+});
+test('車検の費用に入れた重量税と、税金の重量税が近くにあれば知らせる', () => {
+  const i = { id: 'i', type: 'inspect', date: '2026-01-20', tax: 24600, yen: 90000 }, w = { id: 'w', type: 'cartax', levy: 'weight', date: '2026-02-05', yen: 24600 };
+  assert.match(p({ type: 'cartax', levy: 'weight', yen: '24600' }, [i]).warn[0], /二重/); assert.deepEqual(p({ type: 'cartax', levy: 'car', yen: '24600' }, [i]).warn, []); assert.deepEqual(p({ type: 'cartax', levy: 'weight', yen: '1' }, [{ ...i, date: '2025-01-20' }]).warn, []); assert.match(p({ type: 'inspect', tax: '24600' }, [w]).warn[0], /二重/); assert.deepEqual(p({ type: 'inspect', yen: '5' }, [w]).warn, []);
+});
+test('車検で払った法定費用は、見せるときだけ税金と保険に分ける。合わせると元の金額になる', () => {
+  const i = { id: 'i', vehicleId: 'v', type: 'inspect', date: '2026-01-20', title: '', yen: 90000, insurance: 17650, tax: 24600, stamp: 2300, parts: null, labor: 40000 }, l = splitLegal([i]);
+  assert.deepEqual(l.map((x) => [x.type, x.levy, x.yen, x.tax]), [['insure', undefined, 17650, null], ['cartax', 'stamp', 2300, null], ['cartax', 'weight', 24600, null], ['inspect', undefined, 45450, null]]); assert.equal(rest(l[3]), 5450); assert.equal(i.yen, 90000); assert.deepEqual(splitLegal(l), l);
+  assert.deepEqual(totals([i], []).map((o) => [o.type, o.yen]), [['inspect', 45450], ['cartax', 26900], ['insure', 17650]]); assert.equal(pageList('cost', [i], []).length, 4); assert.equal(pageList('fix', [i], []).length, 1);
+  // 合計だけの記録は推測で分けない。内訳が合計より多い記録も、そのまま
+  for (const x of [{ ...i, tax: null, stamp: null, insurance: null }, { ...i, yen: 1000 }, { ...i, tax: 0, stamp: null, insurance: null }]) assert.deepEqual(splitLegal([x]), [x]);
+});
+test('一緒にした整備は、日付・距離・お店をそろえて、別々の記録にする', () => {
+  const f = form({ type: 'inspect', km: '12000', place: '店', items: [{ type: 'oil', title: '5W-30', yen: '5000', filter: true }, { type: 'parts', title: 'ワイパー', yen: '' }, { type: '', title: '', yen: '' }] }), { list, err } = parseItems(f, [], [], '2026-12-31');
+  assert.equal(err, ''); assert.deepEqual(list.map((d) => [d.type, d.title, d.yen, d.odo, d.date, d.place, d.filter]), [['oil', '5W-30', 5000, 12000, '2026-02-01', '店', true], ['parts', 'ワイパー', null, 12000, '2026-02-01', '店', undefined]]);
+  assert.match(parseItems({ ...f, items: [{ type: '', title: 'x', yen: '' }] }, [], [], '2026-12-31').err, /種類/); assert.match(parseItems({ ...f, items: [{ type: 'oil', title: '', yen: '1.2.3' }] }, [], [], '2026-12-31').err, /金額/); assert.deepEqual(parseItems(form({}), [], [], '2026-12-31').list, []);
+  const t = packRecords([v, { ...s(), data: { ...list[0], visit: 'a' } }]); assert.equal(JSON.parse(t).version, 11); assert.equal(unpackRecords(t).records[1].data.visit, 'a'); assert.equal(p({ visit: 'a' }).data.visit, 'a'); assert.throws(() => unpackRecords(packRecords([v, s({ visit: '' })])));
+});
+test('修理は、お店に依頼か自分で作業かと、部品代と工賃を持てる。書き出しは版11になる', () => {
+  const d = p({ type: 'repair', title: 'バンパー', parts: '3000', labor: '8000' }).data; assert.deepEqual([d.by, d.yen, d.parts, d.labor], ['shop', 11000, 3000, 8000]); assert.equal(p({ type: 'repair', by: 'self' }).data.by, 'self'); assert.equal(pageList('fix', [{ id: 'a', ...d }], []).length, 1); const t = packRecords([v, { ...s(), data: d }]); assert.equal(JSON.parse(t).version, 11); assert.equal(unpackRecords(t).records.length, 2);
+});
