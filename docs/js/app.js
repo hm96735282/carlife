@@ -243,6 +243,10 @@ const fail = (msg) => {
   $('#pre').innerHTML = `<span class="err">${esc(msg)}</span>`;
   $('#pre').scrollIntoView({ block: 'nearest' });
 };
+let fresh = false; // 新しい版が届いていて、まだ切り替えていない
+const renew = () => {
+  if (fresh && !form && !busy) location.reload();
+};
 let busy = false; // 保存ボタンを続けて押しても、二重に入れない
 async function submit() {
   if (busy || form.kind === 'cars' || (form.kind === 'confirm' && !form.fn)) return;
@@ -473,6 +477,7 @@ sheetEl.addEventListener('keydown', (e) => {
 sheetEl.addEventListener('close', () => {
   form = null;
   if (stale) draw();
+  setTimeout(renew, 1500); // 保存が終わるのを待つ
 });
 addEventListener('hashchange', () => {
   close();
@@ -501,10 +506,21 @@ document.addEventListener('visibilitychange', () => {
     $('#main').innerHTML = '<p class="empty">開けませんでした。プライベートブラウズになっていないかを確認して、読み込み直してください。</p>';
   }
   if ('serviceWorker' in navigator) {
-    const had = !!navigator.serviceWorker.controller;
+    // 新しい版が届いたら、入力中でなければすぐに切り替える。入力中なら、閉じたあとに切り替える
+    let had = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (had) toast('新しい版に更新されました', '読み込み直す', () => location.reload());
+      if (had) fresh = true;
+      had = true;
+      renew();
     });
-    navigator.serviceWorker.register('sw.js').catch((e) => console.error(e));
+    try {
+      // 画面を開いたときと、ほかのアプリから戻ったときに、新しい版がないか確かめる
+      const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') reg.update().catch(() => {});
+      });
+    } catch (e) {
+      console.error(e);
+    }
   }
 })();

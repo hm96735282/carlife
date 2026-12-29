@@ -1,12 +1,17 @@
 """ブラウザでの通し確認。playwright が必要: python3 tests/e2e.py [ブラウザのパス]"""
-import functools, http.server, sys, tempfile, threading
+import functools, http.server, sys, tempfile, threading, time
 from datetime import date, timedelta
 from pathlib import Path
 root = Path(__file__).parent.parent
 sys.path.insert(0, str(root / ".python_packages"))
 from playwright.sync_api import sync_playwright
+PAGE, SW = {"add": ""}, (root / "docs/sw.js").read_text()
 class Q(http.server.SimpleHTTPRequestHandler):
     def log_message(self, *a): pass
+    def do_GET(self):
+        if self.path.split("?")[0] not in ("/", "/index.html"): return super().do_GET()
+        body = ((root / "docs/index.html").read_text() .replace("</body>", PAGE["add"] + "</body>")).encode()
+        self.send_response(200); self.send_header("Content-Type", "text/html"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Q, directory=str(root / "docs")))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 U = f"http://127.0.0.1:{srv.server_port}/"
@@ -23,6 +28,14 @@ def add(g, d, km, l, y, full=True):
     if not full: g.uncheck("#f-full")
     g.click("[data-ok]"); g.wait_for_selector("#sheet", state="hidden")
 def go(g, v): g.click(f'#nav a[href="#{v}"]'); g.wait_for_timeout(80)
+def until(fn):
+    for _ in range(80):
+        try:
+            if fn(): return
+        except Exception as e:
+            if "context was destroyed" not in str(e): raise
+        time.sleep(0.1)
+    raise AssertionError("待っても変わりません")
 def car(g, v): g.click('[data-cars]'); g.click(f'#sheet [data-vehicle="{v}"]'); g.wait_for_selector('#sheet', state='hidden')
 def export(g):
     go(g, "settings")
@@ -94,6 +107,16 @@ with sync_playwright() as p:
             k = p.chromium.launch_persistent_context(d, executable_path=sys.argv[1] if len(sys.argv) > 1 else None); q = k.new_page(); q.goto(U); q.wait_for_selector("h1")
             if i == 0: add(q, day(3), 100, 10, 1700)
             eq(q.locator("[data-edit]").count(), 1, "再起動後"); q.wait_for_timeout(300); k.close()
+    # 新しい版は、1回読み込み直すだけで届く。入力中は待ち、記録も入力も失わない
+    z, y = page(b); y.goto(U); y.wait_for_selector("h1"); y.evaluate("navigator.serviceWorker.ready.then(()=>0)"); add(y, day(3), 100, 10, 1700); y.reload(); y.wait_for_selector("h1"); y.wait_for_timeout(300)
+    try:
+        for i, busy in enumerate([False, True]):
+            (root / "docs/sw.js").write_text(SW.replace("CACHE = PREFIX + '", f"CACHE = PREFIX + 'test{i}")); PAGE["add"] = f"<!--v{i}-->"
+            has = lambda: y.evaluate("document.documentElement.outerHTML").count(f"<!--v{i}-->")
+            y.reload(); y.wait_for_selector("h1")
+            if busy: y.click("[data-new]"); y.fill("#f-km", "150"); until(lambda: y.evaluate("caches.keys()") == ["carlife-test1" + SW.split("CACHE = PREFIX + '")[1].split("'")[0]]); y.wait_for_timeout(500); eq((has(), y.input_value("#f-km")), (0, "150"), "入力中は切り替えない"); y.click("[data-close]")
+            until(has); y.wait_for_selector("[data-edit]"); eq(y.locator("[data-edit]").count(), 1, "更新後の記録")
+    finally: (root / "docs/sw.js").write_text(SW); PAGE["add"] = ""; z.close()
     # ブラウザの設定（CSP）が、外部への通信を実際に止める
     x = b.new_page(); x.goto(U)
     eq(x.evaluate("fetch('https://example.invalid/').then(()=>'通った',()=>new Promise(r=>setTimeout(()=>r(window.v),100)))") if x.evaluate("addEventListener('securitypolicyviolation',e=>{window.v=e.effectiveDirective})") is None else None, "connect-src", "CSP"); x.close()
