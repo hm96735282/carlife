@@ -260,6 +260,15 @@ with sync_playwright() as p:
     z, y = page(b, viewport={"width": 390, "height": 844}, user_agent=IPHONE, has_touch=True); y.goto(U); y.wait_for_selector(".empty"); add(y, day(9), 1000, 10, 1700)
     y.evaluate("()=>{navigator.canShare=()=>true;navigator.share=async()=>{window.n=(window.n||0)+1;if(window.n===1)throw new DOMException('x','AbortError')}}")
     y.screenshot(path=out / "phone-sync.png"); y.click(".sync"); y.wait_for_timeout(150); eq(pill(y), "未保存の変更あり", "共有を閉じた"); y.click(".sync"); until(lambda: pill(y) == "保存済み"); eq(y.evaluate("window.n"), 2, "共有"); y.screenshot(path=out / "phone-sync-done.png"); z.close()
+    # 入力画面を開いた直後に「閉じる」を選ばない（枠が付いて見える）。Tabキーでは選べて、枠も出る
+    for k in ({"viewport": {"width": 390, "height": 844}, "has_touch": True, "is_mobile": True}, {"viewport": {"width": 1280, "height": 860}}):
+        z, y = page(b, **k); y.goto(U); y.wait_for_selector(".empty")
+        for s in ("[data-new]", "[data-cars]"):
+            y.evaluate("s=>{document.activeElement.blur();document.querySelector(s).click()}", s); y.wait_for_selector("#sheet[open]")
+            eq(y.evaluate("[...document.querySelectorAll('#sheet button')].filter(x=>getComputedStyle(x).outlineStyle!=='none').length+getComputedStyle(document.querySelector('#sheet')).outlineStyle"), "0none", f"開いた直後の枠 {s}")
+            if s == "[data-cars]": y.keyboard.press("Tab"); eq(y.evaluate("document.activeElement.matches('[data-close]')&&getComputedStyle(document.activeElement).outlineStyle"), "solid", "Tabキーでの枠")
+            y.keyboard.press("Escape"); y.wait_for_selector("#sheet", state="hidden")
+        z.close()
     # ブラウザの設定（CSP）が、外部への通信を実際に止める
     x = b.new_page(); x.goto(U)
     eq(x.evaluate("fetch('https://example.invalid/').then(()=>'通った',()=>new Promise(r=>setTimeout(()=>r(window.v),100)))") if x.evaluate("addEventListener('securitypolicyviolation',e=>{window.v=e.effectiveDirective})") is None else None, "connect-src", "CSP"); x.close()

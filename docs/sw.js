@@ -1,5 +1,5 @@
 // build.py が作るファイル。通信なしでも開けるように、画面のファイルを端末に保存する
-const PREFIX = 'carlife-', CACHE = PREFIX + 'f0e9cff01344';
+const PREFIX = 'carlife-', CACHE = PREFIX + 'dbeb1b23aa2d';
 const FILES = ["./", "icons/carlife-180.png", "icons/carlife-192.png", "icons/carlife-512.png", "js/app.js", "js/charts.js", "js/fuel.js", "js/guess.js", "js/kakeibo.js", "js/pack.js", "js/paper.js", "js/service.js", "js/store.js", "manifest.webmanifest", "style.css"];
 const fill = () => caches.open(CACHE).then((c) => c.addAll(FILES.map((u) => new Request(u, { cache: 'reload' }))));
 self.addEventListener('install', (e) => {

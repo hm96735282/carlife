@@ -620,6 +620,7 @@ function open(f) {
   form = f;
   drawSheet();
   if (!sheetEl.open) sheetEl.showModal();
+  sheetEl.focus(); // 開くとブラウザが先頭の「閉じる」を選び、枠が付いて見えるため、画面そのものに移す
   if (!touch && !['cars', 'service', 'hand'].includes(f.kind)) $(f.kind === 'vehicle' ? '#f-name' : '#f-km')?.focus();
 }
 // 車検証は項目が多いので、保存せずに閉じても、続きから入れ直せるようにする
