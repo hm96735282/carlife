@@ -436,8 +436,8 @@ function draw() {
 // ---------- 入力画面 ----------
 const shell = (title, body, ok = '保存') => `<div class="sh"><button data-close>閉じる</button><h2>${title}</h2>${ok ? `<button data-ok>${ok}</button>` : '<span></span>'}</div><div class="body">${body}</div>`;
 const lastPlace = (id) => economy(S.fills(id)).at(-1)?.place || '';
-const newFill = (vehicleId = S.vehicle().id) => ({ kind: 'fill', id: null, vehicleId, date: today(), mode: 'odo', km: '', litres: '', yen: '', full: true, missed: false, place: lastPlace(vehicleId), memo: '' });
-const editFill = (f) => ({ ...f, kind: 'fill', mode: 'odo', km: String(f.odo), litres: f.litres.toFixed(2), yen: f.yen ? String(f.yen) : '', free: !f.yen });
+const newFill = (vehicleId = S.vehicle().id) => ({ kind: 'fill', id: null, vehicleId, date: today(), km: '', litres: '', yen: '', full: true, missed: false, place: lastPlace(vehicleId), memo: '' });
+const editFill = (f) => ({ ...f, kind: 'fill', km: String(f.odo), litres: f.litres.toFixed(2), yen: f.yen ? String(f.yen) : '', free: !f.yen });
 const newService = (side, type = '', vehicleId = S.vehicle().id) => ({ kind: 'service', side, id: null, vehicleId, type, by: 'shop', date: today(), title: '', km: '', yen: '', ...Object.fromEntries(Object.keys(COSTS).map((k) => [k, ''])), auto: true, until: '', place: '', memo: '' });
 const editService = (x) => {
   const s = (v) => (v === null ? '' : String(v));
@@ -510,12 +510,12 @@ const sheets = {
       places = [...new Set(S.vehicles().flatMap((v) => S.fills(v.id).map((x) => x.place)))].filter(Boolean);
     return shell(
       f.id ? '給油を直す' : '給油を入力',
-      `${recSeg(f)}${carSelect(f)}${segs('', '距離の入れ方', 'mode', f.mode, [['odo', '総走行距離'], ['trip', '前回からの距離']])}
-      ${num('km', f.mode === 'odo' ? '総走行距離' : '前回から', 'km', f.mode === 'odo' && p ? `前回 ${n0(p.odo)}` : '')}${num('litres', '給油量', 'L')}${num('yen', '金額', '円')}
+      `${recSeg(f)}${carSelect(f)}
+      ${num('km', '総走行距離', 'km', p ? `前回 ${n0(p.odo)}` : '')}${num('litres', '給油量', 'L')}${num('yen', '金額', '円')}
       <div class="pre" id="pre" aria-live="polite">${preview()}</div>
-      ${chk('full', '満タンにした')}${chk('missed', '前回との間に、記録していない給油がある')}
       <label class="f"><span>日付</span><input type="date" id="f-date" data-f="date" value="${esc(f.date)}" max="${today()}"></label>
       ${txt('place', 'お店', 'list="places"')}<datalist id="places">${places.map((x) => `<option value="${esc(x)}"></option>`).join('')}</datalist>${txt('memo', 'メモ')}
+      ${chk('full', '満タンにした')}${chk('missed', '前回との間に、記録していない給油がある')}
       ${f.id ? '<button class="btn danger" data-del style="width:100%;margin-top:14px">この記録を削除</button>' : ''}`,
     );
   },
@@ -908,15 +908,6 @@ const acts = {
     drawSheet();
   },
   pdel: () => acts.del(),
-  mode: (m) => {
-    if (m !== form.mode && form.km !== '') {
-      const p = before(S.fills(form.vehicleId), form)?.odo || 0,
-        v = m === 'trip' ? +form.km - p : +form.km + p;
-      form.km = v > 0 ? String(Math.round(v * 10) / 10) : '';
-    }
-    form.mode = m;
-    drawSheet();
-  },
   del: async () => {
     const { id } = form;
     close();

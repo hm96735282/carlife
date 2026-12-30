@@ -120,7 +120,7 @@ export const twinOf = (list, f) => list.find((x) => x.id !== f.id && x.date === 
 
 export const digits = (s) => s.normalize('NFKC').replace(/[^\d.]/g, '');
 
-// 前の記録。「前回からの距離」の起点にする
+// 前の記録。入力欄に、前回の総走行距離を出すために使う
 export function before(list, f) {
   const s = sortFills(list),
     i = s.findIndex((x) => x.id === f.id);
@@ -132,8 +132,7 @@ const md = (s) => `${+s.slice(5, 7)}/${+s.slice(8)}`,
 // 入力画面の内容（文字）を記録の形にし、おかしな所があれば err に書く
 export function parseForm(f, list, today) {
   const others = sortFills(list.filter((x) => x.id !== f.id)),
-    base = f.mode === 'trip' ? before(list, f)?.odo : 0,
-    odo = Math.round(((base ?? 0) + Number(f.km)) * 10) / 10,
+    odo = Math.round(Number(f.km) * 10) / 10,
     lo = others.filter((x) => x.date < f.date).at(-1),
     hi = others.find((x) => x.date > f.date);
   const data = {
@@ -150,7 +149,6 @@ export function parseForm(f, list, today) {
   let err = '';
   if (!f.date) err = '日付を入れてください';
   else if (f.date > today) err = '未来の日付になっています';
-  else if (f.mode === 'trip' && base === undefined) err = 'これより前の記録がないため、総走行距離で入れてください';
   else if (f.km !== '' && lo && odo <= lo.odo) err = `前回（${md(lo.date)}）の${km(lo.odo)} kmより大きい値にしてください`;
   else if (f.km !== '' && hi && odo >= hi.odo) err = `次の記録（${md(hi.date)}）の${km(hi.odo)} kmより小さい値にしてください`;
   else if (f.km !== '' && others.some((x) => x.date === f.date && x.odo === odo)) err = '同じ日に、同じ総走行距離の記録があります';
