@@ -13,12 +13,12 @@ test('距離が戻る記録は計算から外す', () => { const r = economy([f(
 test('入力した順ではなく日付順で計算する', () => assert.deepEqual(kmL([f('2026-01-10', 500, 25), f('2026-01-01', 0, 30)]), [null, 20]));
 test('平均は距離の合計÷量の合計', () => { const s = summary(economy([f('2026-01-01', 0, 30), f('2026-01-10', 100, 10), f('2026-01-20', 700, 30)])); assert.equal(s.avg, 17.5); assert.equal(s.yen, 7000); });
 test('記録がなくても壊れない', () => assert.equal(summary(economy([])).avg, null));
-const form = (o) => ({ id: null, vehicleId: 'v', date: '2026-02-01', mode: 'odo', km: '', litres: '', yen: '', full: true, missed: false, place: '', memo: '', ...o });
+const form = (o) => ({ id: null, vehicleId: 'v', date: '2026-02-01', km: '', litres: '', yen: '', full: true, missed: false, place: '', memo: '', ...o });
 const list = [f('2026-01-01', 1000, 30), f('2026-01-20', 1500, 30), f('2026-03-01', 2000, 30)];
 test('距離の前後を確かめる', () => {
   const p = (o) => parseForm(form({ litres: '30', yen: '5000', ...o }), list, '2026-12-31');
   assert.match(p({ km: '1400' }).err, /前回/); assert.match(p({ km: '2100' }).err, /次の記録/); assert.equal(p({ km: '1800' }).ok, true);
-  assert.equal(p({ km: '300.5', mode: 'trip' }).data.odo, 1800.5); assert.match(p({ km: '10', mode: 'trip', date: '2025-01-01' }).err, /総走行距離/); assert.match(p({ date: '2027-01-01' }).err, /未来/); assert.equal(p({ km: '1.2.3' }).ok, false);
+  assert.equal(p({ km: '1800.5' }).data.odo, 1800.5); assert.match(p({ date: '2027-01-01' }).err, /未来/); assert.equal(p({ km: '1.2.3' }).ok, false);
 });
 test('同じ日の1件目も直せる', () => { const l = [f('2026-01-01', 100, 5), f('2026-01-01', 200, 5)]; assert.equal(parseForm(form({ id: l[0].id, date: '2026-01-01', km: '110', litres: '5', yen: '500' }), l, '2026-12-31').ok, true); assert.equal(before(l, { id: l[1].id, date: '2026-01-01' }).id, l[0].id); });
 test('二重の入力を見つける', () => { assert.ok(twinOf(list, { id: 'x', date: '2026-01-01', yen: 3000, litres: 30 })); assert.equal(twinOf(list, list[0]), undefined); });

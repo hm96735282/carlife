@@ -66,7 +66,9 @@ with sync_playwright() as p:
     g.reload(); g.wait_for_selector(".big"); eq(g.inner_text(".big"), "50.0km/L", "再読み込み後")
     # 矢印で前後の乗り物へ。入力画面で選び直した乗り物に保存される
     g.click('[data-step="1"]'); g.wait_for_timeout(80); assert "愛車" in g.inner_text(".top"); g.click('[data-step="-1"]'); g.wait_for_timeout(80); assert "通勤バイク" in g.inner_text(".top")
-    g.click("[data-new]"); g.fill("#f-km", "99999"); g.select_option("#f-vehicleId", "v-car"); eq(g.input_value("#f-km"), "99999", "選び直しても入力は残る"); assert "15," in g.get_attribute("#f-km", "placeholder") or "16," in g.get_attribute("#f-km", "placeholder"), "前回の距離"; g.click("[data-close]"); g.wait_for_timeout(100)
+    g.click("[data-new]"); eq(g.locator("[data-mode]").count(), 0, "距離の入れ方の切り替えはない")
+    eq(g.eval_on_selector_all("#sheet [data-f]", "a => a.map((x) => x.dataset.f)"), ["vehicleId", "km", "litres", "yen", "date", "place", "memo", "full", "missed"], "入力欄の順")
+    g.fill("#f-km", "99999"); g.select_option("#f-vehicleId", "v-car"); eq(g.input_value("#f-km"), "99999", "選び直しても入力は残る"); assert "15," in g.get_attribute("#f-km", "placeholder") or "16," in g.get_attribute("#f-km", "placeholder"), "前回の距離"; g.click("[data-close]"); g.wait_for_timeout(100)
     # 選んだ乗り物は、どの画面でも、開き直しても、そのまま
     title = lambda: g.inner_text(".top h1")
     def same(name):
